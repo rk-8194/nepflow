@@ -86,10 +86,22 @@ nepflow/
 │       │   ├── stages.py
 │       │   └── resubmission.py
 │       │
+│       ├── job_library/
+│       │   ├── __init__.py
+│       │   ├── models.py
+│       │   ├── registry.py
+│       │   ├── materialize.py
+│       │   └── gpumd/
+│       │       └── static_prediction/
+│       │           ├── protocol.json
+│       │           └── run.in
+│       │   # further GPUMD protocols; later lammps/, calphad/, ...
+│       │
 │       ├── hpc/
-│       │   ├── scheduler.py
-│       │   ├── slurm.py
-│       │   ├── jobs.py
+│       │   ├── scheduler.py        # existing Scheduler protocol
+│       │   ├── slurm.py            # sole Slurm implementation
+│       │   ├── jobs.py             # existing scheduler records, unchanged
+│       │   ├── scientific_jobs.py  # tracked shared scientific-job executor
 │       │   └── resources.py
 │       │
 │       ├── dft/
@@ -161,7 +173,7 @@ nepflow/
     └── ...
 ```
 
-The exact set of files may evolve, but the separation of responsibilities is mandatory.
+The exact set of files may evolve, but the separation of responsibilities is mandatory. The `job_library/` and `hpc/scientific_jobs.py` entries are target contracts for Campaign M1 ([#213](https://github.com/rk-8194/nepflow/issues/213), [#214](https://github.com/rk-8194/nepflow/issues/214)); reusable GPUMD validation is [#215](https://github.com/rk-8194/nepflow/issues/215) and the candidate workflow handoff is [#221](https://github.com/rk-8194/nepflow/issues/221). Future `stages/simulation/` and non-GPUMD backends are not implemented by this milestone.
 
 ---
 
@@ -239,9 +251,10 @@ Infrastructure packages include:
 - `hpc`;
 - `io`;
 - `state`;
-- backend adapters.
+- backend adapters;
+- `job_library` (versioned scientific protocols and input materialisation).
 
-These packages perform external interactions but do not own stage policy.
+These packages perform external interactions but do not own stage policy. `job_library` owns declared protocols, versioned source resources, parameter validation and input materialisation; it knows neither Slurm nor domain-specific result scoring nor campaign decisions. Engine adapters own executable commands, scientific configuration and output interpretation/semantic validation. `hpc/scientific_jobs.py` owns tracked worker submission, reconciliation, attempts and controller-deadline behaviour through `Scheduler`, never scientific output parsing.
 
 ### 5.3 Stage layer
 
@@ -250,6 +263,8 @@ These packages perform external interactions but do not own stage policy.
 A stage coordinates domain and infrastructure components.
 
 It should not reimplement cross-cutting infrastructure.
+
+`stages/training/` owns the dataset-owned `TrainingCampaign`, immutable candidate proposal history, optimiser, batch-wide terminal barrier and promotion. Each candidate has distinct Training then Validation run/attempt identities; Training fits and verifies an immutable NEP artifact, and `stages/validation/` requests library jobs and interprets known-target comparisons and held-out DFT fitting metrics. Validation starts as soon as that candidate finishes Training, asynchronously within the batch. Only after every candidate is fully evaluated or terminal-failed does the campaign update the inspectable hyperparameter-descriptor-to-measured-property mapping `f(x) → p` and persist the next batch before submission. Execution failures count toward budget without fabricated results; measured gate failures remain valid observations. Promote only actually trained and fully validated models passing all mandatory gates; otherwise report no acceptable NEP. Standalone Validation may request an explicit model ID and reference suite. Future `stages/simulation/` uses the same scientific jobs for unknown quantities with an accepted potential, not campaign optimisation.
 
 ### 5.4 Workflow layer
 
@@ -293,7 +308,9 @@ Rules:
 - one stage must not import private internals from another stage;
 - cross-stage contracts must use domain models or public service APIs;
 - backend-specific code must not leak into generic workflow modules;
-- circular imports are prohibited.
+- circular imports are prohibited;
+- `job_library` must not import scheduler, stage or scoring internals; backend adapters and stages use typed public protocol contracts;
+- the shared executor depends on generic scheduler/state contracts and must not import concrete scientific engines or stage internals; pass typed commands and execution contracts across the boundary rather than reversing dependencies.
 
 ---
 
@@ -378,7 +395,9 @@ At minimum, centralise:
 - model artifact hashing;
 - unit conversion;
 - logging configuration;
-- timestamp formatting.
+- timestamp formatting;
+- scientific protocol registration and input materialisation (`job_library/`);
+- tracked scientific-job execution (`hpc/scientific_jobs.py`).
 
 Before adding a helper, a developer must search the package for an existing implementation.
 
@@ -1216,6 +1235,8 @@ Use typed state records and transactional updates.
 
 Filesystem markers may be used for external-process interoperability but shall not become independent competing state authorities.
 
+`StateStore` is the single persistent source of scientific job-run identities and attempts, including Training and Validation histories, batch proposals, verified observations, optimiser state and terminal outcomes. Use typed contracts, transactional updates and atomic file writes (§31); no silent fallbacks (§27), duplicate scientific helpers (§40) or reversed imports (§6).
+
 ---
 
 ## 33. Configuration
@@ -1327,7 +1348,9 @@ A backend module owns:
 - completion detection;
 - backend-specific error classification.
 
-Workflow stages should not parse backend text directly.
+Workflow stages should not parse backend text directly. For a library job, input materialisation of declared resources belongs to `job_library`; engine-specific rendering/configuration, executable commands, interpretation and validation of scientific outputs belong to the engine adapter (e.g. `mlip/gpumd/backend.py`).
+
+A protocol is engine-neutral in its contract, not its file syntax. The two job kinds are fixed scientific-input templates and versioned checkpoint-capable Python drivers. Require typed parameter schemas, protocol version, source/input file hashes, explicit model identity and output contracts. A driver owns its internal scientific iterations and checkpoint/resume logic, but must never submit untracked child Slurm jobs. For example, `gpumd:static_prediction:v1` materialises `protocol.json` and `run.in` for a GPUMD command; illustrative `lammps:static_prediction:v1` materialises `protocol.json` and `in.lammps` for a LAMMPS command. Both use the same tracked executor lifecycle: materialise → submit → reconcile attempts → collect outputs → adapter verification. Validation compares verified outputs with known references; future Simulation uses the same protocol for unknown quantities. LAMMPS/CALPHAD support is illustrative future work only.
 
 ---
 
@@ -1343,7 +1366,7 @@ Stages should depend on a scheduler abstraction providing operations such as:
 - accounting;
 - list active jobs.
 
-SLURM command syntax shall not be duplicated across VASP, training, and validation modules.
+SLURM command syntax shall not be duplicated across VASP, training, and validation modules. `Scheduler`/`SlurmScheduler` remain the only Slurm authority; `hpc/jobs.py` remains scheduler records, unchanged. `hpc/scientific_jobs.py` is the tracked shared scientific-job executor, not a second scheduler. Preserve the persistent launcher allocation, separate NEP workers, `TrainingCampaign.reconcile_until_terminal()`, durable job IDs and checkpoint/resubmission via `SelfResubmitExit`. Reconcile existing jobs before any new submission; a controller deadline must neither cancel nor duplicate active workers.
 
 ---
 
@@ -1365,7 +1388,8 @@ Code review shall reject:
 - duplicate OUTCAR completion checks;
 - duplicate walltime parsing;
 - duplicate JSON atomic-write helpers;
-- duplicate structure identity algorithms.
+- duplicate structure identity algorithms;
+- duplicate scientific protocol materialisation, execution tracking or backend scientific parsing helpers.
 
 If similar helpers differ scientifically, their difference must be explicit in naming and documentation.
 
@@ -1445,7 +1469,7 @@ Workers should:
 - produce explicit outputs;
 - avoid mutating shared global state.
 
-Only a coordinator should update shared manifests/state unless the storage layer provides safe transactional concurrency.
+Only a coordinator should update shared manifests/state unless the storage layer provides safe transactional concurrency. Candidate Training and Validation jobs may overlap; the campaign optimiser updates only after the batch-wide evaluated-or-terminal-failed barrier. Persist the next batch before dispatch and preserve explicit per-candidate seeds (§46).
 
 Random number generation must use explicit per-task seeds.
 
@@ -1539,8 +1563,7 @@ class TrainingStage:
     def run(self) -> TrainingStageResult:
         dataset = self.dataset_builder.build()
         campaign = self.campaign_runner.run(dataset)
-        promoted = self.model_selector.promote(campaign)
-        return TrainingStageResult(dataset, campaign, promoted)
+        return TrainingStageResult(dataset, campaign, campaign.promoted_models)
 ```
 
 The detailed operations belong in focused collaborators.

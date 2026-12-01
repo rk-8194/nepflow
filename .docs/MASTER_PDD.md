@@ -18,11 +18,11 @@ The product is intended to take a materials/composition definition and advance i
 3. sparsely select representative training and test structures in descriptor space;
 4. perform DFT labelling with VASP on a SLURM HPC system, including automatic recovery from recoverable failures;
 5. assemble immutable NEP training/test datasets from verified DFT outputs;
-6. train one or more NEP models;
-7. validate trained models against DFT data and increasingly demanding GPUMD simulations;
-8. use validation and simulation outcomes to guide further data generation, model optimisation, and eventually materials discovery.
+6. run a dataset-owned training campaign in which each candidate undergoes Training then Validation against known references, asynchronously within a batch;
+7. update the optimiser at the batch-wide terminal barrier and repeat until explicit stop, promoting only actually trained and fully validated eligible models;
+8. later, use accepted potentials in the separate Simulation stage to calculate unknown scientific quantities and eventually support materials discovery.
 
-The current code implements meaningful parts of steps 1-6 and a scaffold for step 7. The long-term product should become a closed-loop, provenance-preserving MLIP development platform in which increasingly complex materials spaces can be explored procedurally.
+The historical source review recorded progress through dataset assembly and initial training/validation. The Campaign M1 architecture in steps 6–8 is a target, not a claim of implemented campaign or Simulation capability. The long-term product should become a closed-loop, provenance-preserving MLIP development platform in which increasingly complex materials spaces can be explored procedurally.
 
 ---
 
@@ -355,12 +355,12 @@ Each NEP training run must record:
 
 ### 6.6 Validation-run identity
 
-Each validation run must record:
+Each validation run must record a distinct validation_run_id and attempt history, separate from Training:
 
-- model_id;
-- validation dataset or simulation definition;
-- exact GPUMD run.in;
-- GPUMD executable/version;
+- explicit model_run_id (not campaign_id);
+- validation dataset and reference suite/target_set_id;
+- versioned scientific job definition and input file hashes (e.g. exact GPUMD run.in);
+- engine executable/version;
 - produced metrics;
 - acceptance thresholds;
 - pass/fail result;
@@ -631,26 +631,28 @@ The current _parse_outcar fallback can fall back to the selected ASE structure w
 
 ### Current capability
 
-The current code creates one configured NEP run, generates nep.in, submits one-GPU training through SLURM, monitors loss.out, and retries failed jobs.
+The historical source review below described single-run training. On the reviewed `dev` branch for Campaign M1, `TrainingCampaign` supports controlled candidates and a persistent launcher, but `TrainingStage.run()` advances globally from `TRAIN_NEP` to `VALIDATE` once training is terminal and `ValidationStage._identities()` requires one explicit model ID. This global handoff is a current implementation gap to be corrected in [#221](https://github.com/rk-8194/nepflow/issues/221), not the desired campaign semantics.
 
 ### Required near-term behaviour
 
 Training must have one canonical run hierarchy and an explicit dataset association.
 
-The current source contains a cross-stage folder mismatch:
+A dataset-owned `TrainingCampaign` owns the target set, objective, search space, immutable candidate batches, optimiser and promotion. Each candidate follows Training → Validation: Training fits one model and verifies its immutable artifact; Validation compares held-out DFT labels and measured physical properties against known references. Separate run/attempt records bind both to the candidate model_run_id, not the campaign_id. Validation starts as soon as the candidate finishes Training, subject to resources, without waiting for its peers. Jobs within a batch are asynchronous; only after every candidate is fully evaluated or terminal-failed may the campaign update the optimiser and persist the next batch before submission. The persistent launcher, StateStore and existing checkpoint/resubmission rules remain authoritative; no duplicate workers or separate OPTIMISE stage.
+
+The historical source review identified a cross-stage folder mismatch:
 
 - TrainNepStage creates model folders under nep/potentials with descriptive names.
 - ValidateStage searches nep/runs/potential_*.
 
-This must be resolved before validation can be considered an integrated stage.
+The canonical identity-bound folder contract must be preserved for integrated candidate Validation.
 
 A model run manifest shall contain the exact dataset_id and all training settings.
 
-All model parameters exposed in project configuration must either be applied to nep.in or not be exposed. The current potential-folder parameter hash can include cutoff, n_max, basis_size, l_max, and neuron configuration values even though _generate_nep_config does not currently rewrite all of those fields from project config. Naming and actual training parameters must never diverge.
+All model parameters exposed in project configuration must either be applied to nep.in or not be exposed. The historical implementation allowed the potential-folder parameter hash to include cutoff, n_max, basis_size, l_max, and neuron configuration values even when _generate_nep_config did not rewrite all of those fields from project config. Naming and actual training parameters must never diverge.
 
 ### Optimisation objective
 
-NEPFlow should progress from single-run training to a model optimisation controller.
+The campaign optimiser shall fit an inspectable mapping `f(x) → p` with uncertainty from verified eligible observations: effective scientific hyperparameter descriptors and seeds `x` (not atomic descriptors or resource-only settings) to measured physical-property vectors `p` with units, conditions, phase/composition and protocol identity. Acquisition balances predicted residual reduction, exploration and batch diversity. Predictions never substitute for measurements; measured gate failures remain valid observations while execution failures are recorded, count toward budget and supply no fictitious vectors. Normalised weighted residuals and hard gates are explicit; fitting metrics remain separate from physical properties.
 
 The controller should be able to launch multiple candidate runs that vary selected hyperparameters, for example:
 
@@ -679,7 +681,7 @@ A lower training loss alone must not be treated as sufficient evidence that one 
 
 ### Model promotion
 
-A model should be promoted from training candidate to accepted potential only if it passes configured validation gates.
+The campaign promotes only actually trained and fully validated models passing every mandatory gate, after the batch-wide barrier and explicit stopping criteria. GPUMD speed is secondary to accuracy. If no candidate qualifies, report no acceptable NEP. Simulation is a separate later stage applying an accepted potential to unknown scientific quantities.
 
 ---
 
@@ -687,13 +689,11 @@ A model should be promoted from training candidate to accepted potential only if
 
 ### Product requirement
 
-Validation must compare genuine ML predictions and physical behaviour against trusted references.
+Validation must compare genuine ML predictions and physical behaviour against trusted references. It is the second stage of each candidate attempt within TrainingCampaign, not a global post-promotion step. Standalone Validation also accepts an explicit model ID and reference suite without training or automatically restarting a campaign.
 
 ### Immediate requirement
 
-The current validation analysis must be replaced before its plots are considered scientifically meaningful.
-
-Current source behaviour includes placeholders:
+The historical source review identified placeholders that must never be used in scientific validation:
 
 - ML energy is assigned the DFT energy value;
 - ML force output is unavailable and force plots therefore use missing/zero values;
@@ -743,8 +743,9 @@ Validation requires:
 - aggregate metrics;
 - configured thresholds;
 - explicit pass/fail;
-- failure reasons;
-- model promotion decision.
+- failure reasons and independently evaluated scientific gate outcomes.
+
+A successfully measured out-of-tolerance result is not a failed Slurm job. Validation returns evidence to the campaign; the campaign owns promotion, not Validation.
 
 ---
 
@@ -812,6 +813,8 @@ NEPFlow is currently SLURM-specific and that is appropriate for the immediate pr
 
 However, scheduler interaction should be centralised behind a SLURM adapter rather than reimplemented separately in VASP, NEP training, memory benchmarking, and GPUMD validation.
 
+`Scheduler` and its `SlurmScheduler` implementation remain the only Slurm authority. Preserve the launcher allocation and separate NEP worker jobs, `TrainingCampaign.reconcile_until_terminal()`, durable `StateStore` job identities/attempts and `SelfResubmitExit` at the controller deadline. Reconcile existing jobs on restart before submitting new ones; never duplicate or cancel active workers merely because the controller resubmits.
+
 The adapter should provide:
 
 - submit;
@@ -826,6 +829,8 @@ The adapter should provide:
 This will reduce divergent polling and failure semantics between stages.
 
 SLURM header handling should also be centralised. Resource directives can be overridden consistently while account, partition, modules, environment, and site-specific setup are preserved.
+
+The engine-neutral job library, backend adapter and tracked shared scientific-job executor are independent responsibilities (§14). The library declares versioned fixed scientific-input templates or checkpoint-capable Python drivers; the adapter defines engine commands and verifies scientific output semantics; the executor submits/reconciles workers through the existing scheduler and StateStore. Versions, file hashes, model identity and output contracts are mandatory. A driver owns its internal scientific iterations and checkpoints but must not create untracked child Slurm jobs.
 
 ---
 
@@ -977,7 +982,7 @@ A shared service should register:
 
 ### 14.3 SLURM service
 
-One scheduler component should own submission/accounting semantics for all stages.
+`Scheduler`/`SlurmScheduler` alone own Slurm submission/accounting semantics for all stages. The tracked shared executor (`hpc/scientific_jobs.py`) owns worker submission, reconciliation, attempts and controller-deadline behaviour through that interface and `StateStore`; it never parses scientific outputs. `hpc/jobs.py` remains scheduler records, not scientific protocols.
 
 ### 14.4 DFT backend
 
@@ -989,12 +994,16 @@ NEP should remain the first MLIP backend. The interface should eventually distin
 
 - prepare dataset;
 - render training input;
-- launch training;
+- define the training command for the existing scheduler boundary;
 - determine completion;
 - collect metrics;
 - expose model artifact.
 
 ### 14.6 Simulation/validation backend
+
+The engine-neutral `job_library/` owns protocol declarations, versioned source resources, parameter validation and input materialisation, not Slurm, result scoring or campaign decisions. Two job kinds are supported by the contract: fixed scientific-input templates and versioned checkpoint-capable Python drivers. Each requires protocol version, input/source hashes, explicit model identity and declared output contract. Engine adapters own executable commands, scientific configuration, parsing and output semantic validation. The same job can be requested by Validation to compare against known references or by future Simulation to calculate unknowns; job science is identical, interpretation differs. Drivers must not submit untracked child Slurm jobs.
+
+For example, `gpumd:static_prediction:v1` uses `protocol.json` and `run.in` with GPUMD; illustrative `lammps:static_prediction:v1` uses `protocol.json` and `in.lammps` with a LAMMPS command. Both materialise versioned inputs, submit through the shared executor, reconcile persisted attempts and hand outputs to their adapter. LAMMPS and CALPHAD are future backends, not delivered by Campaign M1.
 
 GPUMD should provide:
 
@@ -1009,6 +1018,8 @@ GPUMD should provide:
 
 ### Phase A: trustworthy single-model pipeline
 
+Campaign M1 order is normative within this roadmap: engine-neutral library ([#213](https://github.com/rk-8194/nepflow/issues/213)) → tracked shared executor ([#214](https://github.com/rk-8194/nepflow/issues/214)) → reusable GPUMD validation ([#215](https://github.com/rk-8194/nepflow/issues/215)) → candidate-level orchestration and workflow handoff ([#221](https://github.com/rk-8194/nepflow/issues/221)) → adaptive acquisition → real-HPC demonstration. Simulation is separate and out of Phase A; no Simulation implementation is implied.
+
 Before automated optimisation:
 
 - correct dataset provenance;
@@ -1021,12 +1032,14 @@ Before automated optimisation:
 
 Add declarative candidate matrices for selected NEP hyperparameters.
 
-For each candidate:
+For each candidate in a persisted batch:
 
-- train;
-- validate;
-- collect standard metrics;
-- retain full provenance.
+- train and verify its immutable artifact;
+- validate immediately when that candidate is ready, asynchronously relative to peers;
+- collect standard fitting metrics, measured physical properties and residuals;
+- retain full provenance and terminal failures.
+
+Wait for the batch-wide terminal barrier before updating the optimiser or proposing a new batch; promote only actually trained and fully validated eligible models.
 
 ### Phase C: automated search
 
@@ -1096,7 +1109,8 @@ A V1 end-to-end workflow should not be considered complete until all of the foll
 - a NEP run points unambiguously to its dataset and exact configuration;
 - the model output is stored under one canonical convention;
 - validation computes real ML energies/forces and required virials;
-- validation produces quantitative error metrics and a pass/fail decision;
+- candidate Validation produces quantitative error metrics, measured property vectors and independent gate decisions;
+- asynchronous Training/Validation attempts reach a batch-wide optimisation barrier before new proposals; only eligible actually trained and validated models are promoted, or no acceptable NEP is reported;
 - interruption at any stage can be resumed without corrupting or duplicating work;
 - the project reaches an explicit completed state.
 
@@ -1123,7 +1137,7 @@ A V1 end-to-end workflow should not be considered complete until all of the foll
    Migrate file-fragmented state toward an authoritative transactional project ledger.
 
 7. **Implement NEP candidate optimisation.**  
-   Add multiple run manifests, comparable metrics, validation gates, and model promotion.
+   Follow the Campaign M1 order in §15; retain separate candidate Training/Validation records, batch barriers, comparable metrics, validation gates, and scientifically eligible model promotion.
 
 8. **Expand GPUMD simulation suites.**  
    Add physical-property and finite-temperature validations relevant to each target system.

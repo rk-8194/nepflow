@@ -8,11 +8,9 @@
 
 ## 1. Purpose
 
-The training stage is responsible for converting the verified first-principles results produced by the DFT stage into one or more trained machine-learned interatomic potentials.
+The training–validation campaign converts verified first-principles results produced by the DFT stage into scientifically accepted machine-learned interatomic potentials. Training and Validation are successive stages for each candidate; the dataset-owned TrainingCampaign coordinates them without becoming an additional top-level optimisation stage.
 
-Its responsibilities are broader than simply invoking a training executable.
-
-The stage must:
+The campaign workflow must:
 
 1. assemble a scientifically valid training dataset from verified DFT calculations;
 2. extract and validate structures, energies, forces, and virial stresses;
@@ -23,7 +21,7 @@ The stage must:
 7. optimise sensitive model and loss-function hyperparameters;
 8. compare candidate potentials using both fitting metrics and physically meaningful material-property targets;
 9. preserve dataset-specific memory of previous hyperparameter trials;
-10. identify and promote the most suitable trained potential or set of potentials for downstream validation and simulation.
+10. identify and promote the most suitable actually trained and fully validated eligible potential or set of potentials for subsequent use in Simulation.
 
 The defining product requirement is:
 
@@ -47,7 +45,7 @@ Given:
 - a training budget;
 - a model-ranking policy;
 
-the training stage shall:
+the dataset-owned `TrainingCampaign` shall coordinate the following workflow:
 
 1. build a validated machine-learning dataset;
 2. create a stable dataset identity;
@@ -55,12 +53,14 @@ the training stage shall:
 4. propose candidate hyperparameter configurations;
 5. train multiple candidate potentials, potentially concurrently;
 6. self-resubmit or recover interrupted training runs where appropriate;
-7. calculate fitting and validation metrics;
-8. calculate configured physical-property metrics;
-9. update the dataset-owned optimisation memory;
-10. choose further hyperparameter trials based on prior results;
-11. stop according to explicit convergence or budget criteria;
-12. identify one or more promoted potentials for downstream validation.
+7. start Validation for each candidate as soon as Training produces its verified immutable NEP artifact;
+8. obtain fitting metrics against known DFT labels, measured physical properties and residuals against known references;
+9. after every candidate in the batch is evaluated or terminal-failed, update the dataset-owned optimisation memory and optimiser;
+10. persist further batches of hyperparameter trials before submission;
+11. stop according to explicit convergence, budget or other terminal criteria;
+12. promote only actually trained and fully validated eligible models, or report no acceptable NEP.
+
+Training fits one candidate and publishes its immutable model artifact; Validation evaluates that candidate against held-out DFT labels and the declared known reference suite. The campaign owns the dataset association, trial batches, optimiser and promotion policy. A completed candidate is successfully trained and fully evaluated, not merely a run with `nep.txt` present. A `candidate_id`/`model_run_id` identifies a candidate, never the campaign. Training and Validation have separate run/attempt records.
 
 A completed campaign must make it possible to determine exactly why a particular potential was preferred over the alternatives.
 
@@ -154,7 +154,7 @@ Performance may be used to distinguish models only after mandatory accuracy and 
 
 ## 4. Scope
 
-The training stage includes:
+The campaign workflow includes:
 
 - verified DFT-result ingestion;
 - label extraction;
@@ -170,21 +170,19 @@ The training stage includes:
 - concurrent model training;
 - training monitoring;
 - training retry/resumption;
-- training-result parsing;
-- model artifact storage;
-- fitting-metric calculation;
-- user-defined property benchmarking;
+- Training-owned fitting execution, training-result parsing and immutable model artifact storage;
+- Validation-owned fitting-metric calculation against DFT labels and user-defined property benchmarking against known references;
 - hyperparameter optimisation;
 - dataset-owned optimisation memory;
 - candidate ranking and promotion;
 - training campaign reporting.
 
-The training stage does **not** include:
+The campaign workflow does **not** include:
 
 - generation of candidate atomic structures;
 - sparse selection from the original generated population;
 - DFT execution;
-- large-scale production GPUMD simulation;
+- Simulation: applying an accepted potential to unknown scientific quantities, including large-scale production GPUMD runs;
 - active-learning acquisition of new DFT structures.
 
 If training reveals a dataset deficiency, it may report that deficiency to workflow logic, but it must not fabricate replacement labels.
@@ -292,21 +290,21 @@ The user shall be able to define limits such as:
 
 ## 6. Output Contract
 
-The stage shall produce:
+The campaign shall produce:
 
 1. an immutable dataset;
 2. a dataset manifest;
 3. a training campaign record;
-4. zero or more completed candidate-potential records;
-5. complete failed-trial history;
-6. fitting metrics for every valid candidate;
-7. physical-property metrics where configured;
+4. separate Training and Validation run/attempt records, immutable trained artifacts, and zero or more fully evaluated candidate-potential records;
+5. complete failed-trial history and batch terminal records;
+6. fitting metrics for every fully evaluated candidate;
+7. measured physical-property vectors, reference residuals and gate outcomes for every fully evaluated candidate where configured;
 8. dataset-owned hyperparameter memory;
 9. model-ranking results;
-10. one or more promoted potential artifacts;
+10. zero or more scientifically eligible promoted potential artifacts, with an explicit no-acceptable-NEP outcome if none qualifies;
 11. a reproducibility and campaign report.
 
-Downstream stages shall consume promoted model identities, not merely a “latest” file.
+Simulation shall consume an accepted model identity, not merely a “latest” file. Standalone Validation may independently evaluate an explicit model identity against an explicit reference suite.
 
 ---
 
@@ -604,13 +602,33 @@ Each campaign shall have:
 - campaign_id;
 - dataset_id;
 - backend;
-- search-space definition;
-- objective definition;
-- material-property target set;
+- immutable search-space definition and search_space_id;
+- objective definition and objective_id;
+- material-property target set and target_set_id;
 - resource budget;
 - start/end state;
-- candidate trial list;
+- immutable round/batch proposals and candidate trial list;
 - promoted model identities.
+
+The normative lifecycle is:
+
+```text
+campaign(dataset_id, target_set_id, objective_id, search_space_id)
+  round N proposes immutable candidate vectors x_1 ... x_B
+    candidate i: train(model_run_id) → verified model artifact
+                 → validate(model_run_id, target_set_id)
+                 → property vector p_i + fitting metrics + residuals
+    validation may begin as soon as that candidate finishes training
+  barrier: every candidate is evaluated OR terminal-failed
+  fit/update optimiser using only verified eligible observations
+  persist proposed next round BEFORE submitting new workers
+  repeat until explicit convergence/budget/stop
+  promote the best ACTUALLY trained and validated eligible model
+```
+
+The optimisation barrier is batch-synchronous; jobs within a batch are asynchronous. Terminal execution failures, cancellations and pruning are recorded and count toward the declared budget; they never supply fictitious property vectors. A measured value outside tolerance is a valid observation with a failed scientific gate, not a failed Slurm job. Observation eligibility (verified, comparable evidence) is distinct from promotion eligibility (mandatory gates passed).
+
+Implementation ownership: [#213](https://github.com/rk-8194/nepflow/issues/213) defines the engine-neutral library, [#214](https://github.com/rk-8194/nepflow/issues/214) the tracked executor, [#215](https://github.com/rk-8194/nepflow/issues/215) reusable GPUMD validation, and [#221](https://github.com/rk-8194/nepflow/issues/221) the workflow handoff. These are target contracts, not claims that the code already implements them.
 
 Multiple campaigns may be run against the same immutable dataset.
 
@@ -633,11 +651,13 @@ HPC resource choices should normally not alter model_run_id if they do not alter
 
 If backend determinism depends on GPU layout or execution mode, those factors must be included.
 
+The campaign identity is separate from candidate/model-run identity. Each candidate links an immutable training artifact to a distinct validation-run identity for its model_run_id and target_set_id. Training attempts and Validation attempts remain separate histories.
+
 ---
 
 ## 19. Hyperparameter Categories
 
-The system shall distinguish several classes of hyperparameter.
+The system shall distinguish several classes of hyperparameter. The candidate vector `x_i` is the NEP hyperparameter descriptor derived from effective scientific model/training settings and seed, not NEP's local atomic environment descriptor. Its encoding, parameter ordering and conditional representation shall be recorded.
 
 ### 19.1 Representation/model hyperparameters
 
@@ -684,7 +704,7 @@ These affect execution rather than the scientific model, such as:
 - CPU threads;
 - scheduler walltime.
 
-Runtime hyperparameters belong to execution optimisation unless they change the backend's mathematical behaviour.
+Runtime hyperparameters belong to execution optimisation and are excluded from `x_i` unless they affect scientific training identity (for example, a determinism-relevant execution mode).
 
 ---
 
@@ -727,7 +747,7 @@ Future implementations may support:
 - multi-fidelity optimisation;
 - custom domain-specific heuristics.
 
-The optimiser must consume the same trial/result contract regardless of strategy.
+The optimiser must consume the same trial/result contract regardless of strategy. At each batch-wide optimisation barrier, fit/update an inspectable response mapping `f(x) → p` with uncertainty using verified eligible observations, where `p` is the actual measured physical-property vector (§38). Acquire new vectors by balancing predicted normalised residual reduction, exploration and batch diversity. Record the acquisition policy, uncertainty and proposals; surrogate predictions are never measured results. Optimiser choice remains replaceable.
 
 ---
 
@@ -800,7 +820,7 @@ The campaign specification should define when replicate training is required.
 
 ## 25. HPC Self-Submission
 
-Training jobs shall be submitted autonomously to the HPC scheduler.
+Training and Validation workers shall be submitted autonomously through the existing scheduler boundary; `Scheduler`/`SlurmScheduler` are the sole Slurm authority. The persistent campaign launcher coordinates separate NEP training workers and tracked scientific validation jobs, not an independent scheduler.
 
 The stage shall support:
 
@@ -828,9 +848,7 @@ The controller shall support:
 - fair allocation across candidate configurations;
 - preservation of optimiser state while jobs are in flight.
 
-The optimisation algorithm must tolerate asynchronous completion.
-
-A slow candidate must not unnecessarily block submission of unrelated candidates when the search strategy permits asynchronous trials.
+Jobs within the persisted batch complete asynchronously. Validation of candidate A may overlap Training of candidate B and starts as soon as A has a verified model artifact and resources permit. Pending jobs in the same batch may be dispatched subject to concurrency limits, but the optimiser must not update or propose the next batch until every candidate in the current batch is evaluated or terminal-failed.
 
 ---
 
@@ -859,7 +877,7 @@ job ID across launcher turnover.
 
 A new controller allocation shall:
 
-- reconcile existing training jobs;
+- reconcile existing Training and Validation jobs using their persisted job IDs;
 - detect completed jobs;
 - detect failed jobs;
 - avoid duplicate submission;
@@ -867,8 +885,8 @@ A new controller allocation shall:
 
 Controller resubmission must be idempotent.
 
-On restart, a persisted active candidate is reconciled using its existing
-worker job ID before any new candidate is submitted.  Reconciliation must not
+On restart, persisted active Training and Validation attempts are reconciled using their existing
+worker job IDs before any new candidate is submitted. The batch proposal and barrier state are restored from `StateStore`.  Reconciliation must not
 cancel or duplicate that worker when the controller reaches its deadline;
 `SelfResubmitExit` is propagated to the workflow boundary so the outer CLI
 can resubmit the controller allocation.
@@ -893,13 +911,13 @@ Recommended trial states include:
 - `cancelled`
 - `pruned`
 
-The campaign state is derived from the collective trial state.
+These are candidate lifecycle projections, not a substitute for distinct Training and Validation run/attempt records. `completed_pending_evaluation` means a verified training artifact exists; `completed` means required Validation evidence is fully collected and verified, whether or not its scientific gates passed. Only `completed` or explicit terminal failure/cancellation/pruning can satisfy the batch-wide optimisation barrier. The campaign state is derived from the collective trial state.
 
 ---
 
 ## 29. Training Attempts
 
-A model trial may require more than one execution attempt.
+A model trial may require more than one execution attempt in either Training or Validation. Each attempt belongs to its own run identity and is recorded in `StateStore`.
 
 Each attempt shall record:
 
@@ -1055,7 +1073,7 @@ The optimiser should distinguish a deliberately pruned trial from an execution f
 
 ## 34. Training Metrics
 
-Every successfully trained candidate shall be evaluated using a standard fitting-metric set.
+Validation shall evaluate every successfully trained candidate using a standard fitting-metric set against authoritative DFT labels, separately from physical-property residuals.
 
 At minimum where applicable:
 
@@ -1193,7 +1211,7 @@ Property comparison must not rely only on a target number with an undefined eval
 
 ## 38. Property Evaluation Engine
 
-For each completed candidate model, the stage shall be able to launch property-evaluation jobs.
+For each candidate with a verified trained model artifact, Validation shall launch the required property-evaluation jobs without waiting for the other candidates in the batch.
 
 These may use:
 
@@ -1201,9 +1219,9 @@ These may use:
 - ASE with the candidate potential;
 - another backend-specific evaluation engine.
 
-Property evaluation jobs should use the same scheduler abstraction as training where appropriate.
+Property evaluation jobs shall use the engine-neutral `job_library` and tracked shared scientific-job executor under the existing `Scheduler`/`SlurmScheduler` and `StateStore` contracts. Fixed scientific-input templates and versioned checkpoint-capable Python drivers share the same execution lifecycle; backend adapters own commands and scientific output interpretation. No library definition or driver may implement its own scheduler or submit untracked child Slurm jobs. The same library job may later be requested by Simulation, which calculates unknown quantities rather than comparing known targets.
 
-They may run concurrently across candidate models and properties.
+Jobs may run concurrently across candidate models and properties. The measured property vector `p_i` contains actual engine-derived quantities (e.g. a0, C11, C12, C44, Tm) with units, phase/composition, conditions, protocol identity/version and provenance. Surrogate predictions are not measured results. Missing or failed calculations remain explicit failures, not fabricated values.
 
 ---
 
@@ -1222,7 +1240,7 @@ Supported normalisation may include:
 
 Example:
 
-`normalized_error = abs(predicted - reference) / tolerance`
+`normalized_error = abs(measured - reference) / tolerance`
 
 The exact formula shall be stored in campaign configuration.
 
@@ -1256,7 +1274,7 @@ Each soft property may have:
 - normalisation;
 - weight.
 
-The campaign objective can then include a weighted property score.
+The campaign objective can then include a weighted property score, with explicit normalised residuals and weights. A measured out-of-tolerance property remains an observation even if its gate fails.
 
 ---
 
@@ -1277,7 +1295,7 @@ Potential objectives include:
 
 GPUMD simulation performance is a secondary objective. Required accuracy and physical-property gates take precedence. A runtime advantage must not compensate for a material failure in energy, force, virial, stability, or required property accuracy.
 
-The stage shall support either:
+The campaign shall support either:
 
 - explicit weighted scalar objective; or
 - Pareto-based optimisation.
@@ -1335,7 +1353,7 @@ Useful analyses include:
 - property error versus model size;
 - training cost versus accuracy.
 
-This converts optimisation memory into scientific insight rather than merely producing one winning configuration.
+Report the inspectable descriptor-to-measured-property mapping `f(x) → p`, its uncertainty and measured residuals alongside sensitivity results. This converts optimisation memory into scientific insight rather than merely producing one winning configuration.
 
 ---
 
@@ -1362,7 +1380,7 @@ The new campaign must still reevaluate candidate configurations because the opti
 
 ## 46. Candidate Model Artifact Contract
 
-A valid trained potential record shall include:
+A valid immutable trained artifact record shall include its training provenance; linked Validation records supply test/property evidence. The combined candidate record shall include:
 
 - model_run_id;
 - dataset_id;
@@ -1388,7 +1406,7 @@ No model should be identified only by a folder name such as “latest”.
 
 A completed candidate is not automatically an accepted potential.
 
-Promotion requires a policy.
+Promotion requires a policy and is owned by the campaign after the batch-wide optimisation barrier. Only actually trained and fully validated candidates that pass every mandatory gate may be accepted; a predicted optimum must first be trained and validated.
 
 The policy may require:
 
@@ -1410,13 +1428,15 @@ The campaign may promote one preferred model.
 
 ### 47.2 Multi-model promotion
 
-The campaign may instead retain several models for downstream validation.
+The campaign may instead promote several fully validated eligible models.
 
 This is useful when:
 
 - multiple Pareto-optimal candidates exist;
 - differences are within uncertainty;
-- more expensive validation is required to distinguish them.
+- optional further independent validation may distinguish them.
+
+Such optional Validation may be requested explicitly without automatically restarting the campaign; it does not replace required candidate Validation.
 
 ---
 
@@ -1440,7 +1460,7 @@ The system must never report “best model” without recording the criteria tha
 
 ## 49. Physical Stability Screening
 
-Before expensive downstream validation, the training stage may optionally perform low-cost sanity screens.
+Before expensive property calculations, candidate Validation may optionally perform low-cost sanity screens.
 
 Examples:
 
@@ -1450,7 +1470,7 @@ Examples:
 - obvious lattice collapse does not occur;
 - reference phase energies are finite.
 
-These are screening tests, not replacements for the dedicated validation stage.
+These are screening tests, not replacements for the remaining required candidate Validation.
 
 ---
 
@@ -1612,9 +1632,11 @@ Possible stopping conditions include:
 - target fitting thresholds achieved;
 - all hard property gates achieved;
 - no meaningful Pareto improvement;
+- search-space exhaustion;
+- campaign failure (including exhausted retry policy);
 - manual stop.
 
-Stopping reason shall be stored.
+Store an explicit terminal reason (budget, goal/convergence, no improvement, search exhaustion, failure or manual stop). Reconcile all outstanding attempts to evaluated or terminal-failed records before final ranking/promotion; never bypass the batch barrier.
 
 ---
 
@@ -1632,13 +1654,13 @@ Possible outcomes include:
 
 The stage must report this explicitly.
 
-It must not promote the least-bad model automatically unless campaign policy permits that behaviour.
+When no actually trained and fully validated candidate passes every mandatory gate, the campaign must report **no acceptable NEP** and must not promote the least-bad trial.
 
 ---
 
 ## 57. Dataset Deficiency Detection
 
-The training stage should identify signals that the problem may lie in the dataset rather than hyperparameters.
+The campaign should identify signals from verified Training and Validation evidence that the problem may lie in the dataset rather than hyperparameters.
 
 Possible evidence includes:
 
@@ -1827,10 +1849,12 @@ The authoritative project state should include:
 
 - campaign_id;
 - dataset_id;
-- search space;
-- objective;
+- search_space_id and search space;
+- objective_id and objective;
+- target_set_id;
 - budgets;
-- status;
+- status and terminal reason;
+- immutable batch proposals and barrier state;
 - optimiser state.
 
 ### Trials
@@ -1844,7 +1868,7 @@ The authoritative project state should include:
 
 ### Attempts
 
-- scheduler/resource execution history.
+- distinct Training and Validation run identities and scheduler/resource execution histories, persisted through `StateStore`.
 
 ### Property references
 
@@ -1928,7 +1952,9 @@ Verify:
 - conditional parameters;
 - resume state;
 - deterministic seeded behaviour;
-- budget enforcement.
+- budget enforcement;
+- asynchronous candidate Validation, batch-wide terminal barrier, and persisted next proposals before submission;
+- exclusion of fabricated/failed observations and retention of measured gate failures.
 
 ### 66.4 Scheduler tests
 
@@ -2012,25 +2038,9 @@ Backend-specific losses are supplementary and should not be the sole comparison 
 
 ## 70. Relationship to the Validation Stage
 
-The training stage performs **campaign-level model evaluation** required for optimisation.
+Training fits one candidate; Validation evaluates its verified artifact against known DFT labels and physical-property references. Candidate Validation starts asynchronously as Training finishes, and the dataset-owned campaign updates its optimiser only at the batch-wide terminal barrier. Required property tests should be meaningful, reproducible and comparatively affordable.
 
-The downstream validation stage performs more extensive independent validation and simulation testing.
-
-Training-stage property tests should therefore be:
-
-- sufficiently meaningful to guide optimisation;
-- reproducible;
-- comparatively affordable.
-
-The validation stage may subsequently perform:
-
-- broader property suites;
-- long MD;
-- thermal tests;
-- stability tests;
-- large-scale simulations.
-
-A model promoted by training is a candidate for validation, not automatically the final production potential.
+Standalone Validation may subsequently evaluate an explicit model ID against a declared independent reference suite (broader properties, long MD, thermal or stability tests) without automatically restarting the campaign. Only fully validated eligible models can be promoted. Simulation is a separate later stage applying an accepted model to unknown scientific quantities; it may reuse the same engine-neutral library jobs and tracked executor without changing their scientific protocols.
 
 ---
 
@@ -2082,7 +2092,7 @@ A candidate potential is valid only when:
 - model artifact hash is recorded;
 - model can be loaded;
 - required fitting metrics are available;
-- configured property evaluations are available or explicitly marked pending;
+- all required configured property evaluations are complete and verified (pending evaluations do not constitute candidate completion);
 - execution/training provenance is complete.
 
 ---
@@ -2094,7 +2104,7 @@ A campaign is successfully complete only when:
 - all active scheduler jobs are reconciled;
 - campaign budget/stopping condition is resolved;
 - all completed trials are in optimisation memory;
-- required property targets were evaluated for finalists;
+- every candidate in the final batch is fully evaluated or terminal-failed, and all required property targets were evaluated for eligible finalists;
 - hard gates were evaluated;
 - ranking or Pareto selection was completed;
 - promoted candidate identities are explicit;
@@ -2121,7 +2131,7 @@ The training stage shall not:
 - mutate a finalised dataset in place;
 - assume one hyperparameter configuration transfers unchanged between datasets;
 - use material-property targets without a defined calculation protocol;
-- replace the independent downstream validation stage.
+- bypass candidate Validation or implement the separate Simulation stage.
 
 ---
 
