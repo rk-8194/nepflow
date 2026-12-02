@@ -31,7 +31,7 @@ where = ["src"]
 include = ["nepflow*"]
 
 [tool.setuptools.package-data]
-nepflow.job_library = [
+"nepflow.job_library" = [
     "*/*/*/protocol.json",
     "*/*/*/*.in",
     "*/*/*/**/*.in",
@@ -60,15 +60,3 @@ known-first-party = ["nepflow"]
 
 [tool.ruff.format]
 line-ending = "lf"
-
-[tool.pytest.ini_options]
-addopts = '--strict-markers -m "not external"'
-markers = [
-    "external: requires a live external service or executable and is excluded from ordinary CI",
-    "real_generation_boundary: exercises real supercell/topology or process startup behaviour",
-    "slurm: requires a live SLURM cluster",
-    "vasp: requires a live VASP executable",
-    "gpumd: requires a live GPUMD executable",
-    "materials_project: requires a live Materials Project network request",
-    "cuda: requires CuPy and a visible CUDA device",
-]

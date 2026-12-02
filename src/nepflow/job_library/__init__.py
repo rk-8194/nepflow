@@ -1,6 +1,6 @@
 """Stable public API for packaged, scheduler-neutral scientific jobs."""
 
-from .materialize import materialize_job, render_job_template
+from .materialize import materialize_job, render_job_template, verify_materialized_job
 from .models import (
     JobDefinition,
     JobFileSpec,
@@ -23,4 +23,5 @@ __all__ = [
     "MaterializedJob",
     "materialize_job",
     "render_job_template",
+    "verify_materialized_job",
 ]

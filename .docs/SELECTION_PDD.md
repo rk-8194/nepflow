@@ -4,6 +4,8 @@
 **Applies to:** All future implementations of the NEPFlow selection stage  
 **Purpose:** Define the scientific, product, data, validation, and extensibility requirements for reducing the complete generated candidate space to a representative, information-rich dataset for DFT labelling and downstream MLIP development.
 
+> **Validation-policy supersession (dev, 2026-12-02):** The project-owned regression suite and fixtures were removed. References in this PDD to regression tests or maintaining test suites are historical and do not require a replacement suite; current acceptance uses static checks and authorised scientific/manual validation.
+
 ---
 
 ## 1. Purpose

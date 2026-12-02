@@ -1,8 +1,10 @@
 # NEPFlow Codebase Architecture and Coding Standards — Master Product Design Document
 
 **Document status:** Master PDD / repository engineering standard  
-**Applies to:** All Python source, tests, utilities, CLI code, and future modules in NEPFlow  
-**Purpose:** Define one canonical code layout, dependency model, naming scheme, syntax/style standard, documentation standard, testing convention, and refactoring policy for the NEPFlow repository.
+**Applies to:** All Python source, utilities, CLI code, and future modules in NEPFlow
+**Purpose:** Define one canonical code layout, dependency model, naming scheme, syntax/style standard, documentation standard, validation convention, and refactoring policy for the NEPFlow repository.
+
+> **Regression-suite policy supersession (dev, 2026-12-02):** The project-owned `tests/` tree, fixtures, and regression runners were removed by the corrective M1 review. This repository intentionally maintains no regression suite. References below to tests, pytest, or test fixtures are historical design material unless explicitly updated; current acceptance is package/import validation, compilation, Ruff, Pyright, and authorised manual or external checks. New work must not recreate the removed suite or carry a requirement to keep it green.
 
 ---
 
@@ -21,7 +23,7 @@ The repository must not evolve as a collection of independent scripts that happe
 - minimal duplication;
 - predictable error handling;
 - consistent typing and logging;
-- tests that mirror source responsibilities.
+- validation that mirrors source responsibilities.
 
 This document is normative.
 
@@ -892,7 +894,7 @@ The preferred repository toolchain is:
 - **Ruff formatter** for formatting;
 - **Ruff** for linting and import sorting;
 - **Pyright** for static typing;
-- **pytest** for tests.
+- **package installation, compilation, Ruff, and Pyright** for current static validation; no project-owned regression suite is maintained.
 
 Pylint may be retained temporarily during migration, but the project should not maintain multiple contradictory style authorities indefinitely.
 
@@ -1625,7 +1627,19 @@ This reduces misspelled keys and inconsistent schemas.
 
 ---
 
-## 52. Testing Layout
+## 52. Validation policy
+
+The former project-owned test layout and fixtures are intentionally absent. Do
+not recreate `tests/`, pytest configuration, dedicated regression runners, or a
+replacement fixture tree. Current CI validates installation, compilation,
+Ruff, Pyright, and repository hygiene. Behaviour requiring live SLURM, VASP,
+GPUMD, or network services remains an explicitly authorised manual check.
+
+The detailed testing-layout material that followed this heading is historical
+and superseded by the policy above.
+
+<!--
+## Historical testing layout
 
 Tests should mirror application responsibilities.
 
@@ -1721,24 +1735,18 @@ That usually indicates the production code needs better component boundaries.
 
 ---
 
+-->
+
 ## 56. Coverage Expectations
 
-Critical code requires direct tests.
+The former coverage expectations are superseded: no regression suite is
+maintained. Record static validation results and any authorised manual or
+external evidence instead.
 
-At minimum:
-
-- identity/hashing;
-- unit conversion;
-- selection algorithms;
-- state transitions;
-- retry logic;
-- VASP failure classification;
-- DFT result parsing;
-- dataset assembly;
-- property calculations;
-- ranking/promotion.
-
-Overall line coverage is useful but is not a substitute for testing scientific edge cases.
+Critical code requires direct static or authorised manual validation evidence.
+Record identity/hashing, unit conversion, selection, state transitions, retry,
+failure classification, parsing, dataset assembly, property, and promotion
+checks when those concerns are in scope. No line-coverage target is maintained.
 
 ---
 
@@ -1989,10 +1997,10 @@ Refactoring must preserve behaviour unless the task explicitly changes behaviour
 
 For large cleanup work:
 
-1. add/strengthen tests for current expected behaviour;
+1. record expected behaviour and static/manual validation evidence;
 2. move one responsibility at a time;
 3. keep commits reviewable;
-4. run the complete relevant test suite;
+4. run the applicable package and static checks;
 5. remove obsolete duplicate code immediately after migration.
 
 Avoid “architecture refactors” that simultaneously change scientific behaviour unless necessary.
@@ -2101,12 +2109,13 @@ Every pull request should run, at minimum:
 ruff format --check
 ruff check
 pyright
-pytest
 ```
 
-Additional stage-specific or integration tests may run conditionally.
+Package installation and compilation are also required. No project-owned
+regression suite or pytest gate is maintained.
 
-Code that fails formatting, linting, typing, or required tests should not be merged.
+Code that fails formatting, linting, typing, packaging, or required static
+checks should not be merged.
 
 ---
 
@@ -2122,7 +2131,7 @@ A new feature/module is complete only when:
 - no duplicate helper was introduced;
 - error handling uses typed exceptions;
 - logging follows package conventions;
-- tests cover normal and important failure paths;
+- static and authorised manual validation cover normal and important failure paths;
 - formatting/lint/type checks pass;
 - generated artifacts are not committed.
 

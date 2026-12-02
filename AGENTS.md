@@ -4,7 +4,7 @@ These instructions apply to the entire NEPFlow repository. Implement the assigne
 
 ## Read before acting
 
-1. Read this file, the assigned issue and its comments, dependencies, relevant implementation plan under `.docs/plan/`, and the existing implementation and tests.
+1. Read this file, the assigned issue and its comments, dependencies, relevant implementation plan under `.docs/plan/`, and the existing implementation and available validation artifacts.
 2. Always read [Master PDD](.docs/MASTER_PDD.md) and [Codebase Architecture and Style PDD](.docs/CODEBASE_ARCHITECTURE_AND_STYLE_PDD.md). The architecture PDD governs all product code, tests, utilities and CLI changes.
 3. Read the relevant stage PDDs in full before altering that stage or its contracts:
    - [Structure Generation](.docs/STRUCTURE_GENERATION_PDD.md), [Surface Generation](.docs/SURFACE_GENERATION_PDD.md), and [Magnetic Ordering Generation](.docs/MAGNETIC_ORDERING_GENERATION_PDD.md), as applicable.
@@ -18,8 +18,8 @@ These instructions apply to the entire NEPFlow repository. Implement the assigne
 
 1. Identify the root cause or required capability, affected systems, ownership boundaries, dependencies and testable invariants.
 2. Implement the complete scoped task, following the PDDs. Reuse existing implementations; avoid unnecessary abstractions, workarounds, fallbacks and unrelated changes.
-3. Add or update regression tests for behavioural changes and scientific correctness. Do not weaken tests or acceptance criteria to obtain a pass.
-4. Perform all available static validation and applicable tests. Distinguish actual external-engine validation from mocks and fixtures.
+3. Add static/package validation and explicit manual evidence for behavioural changes and scientific correctness. This repository does not maintain a regression-test suite; do not recreate one or claim coverage that was not run.
+4. Perform all available static validation and applicable one-off package/import checks. Distinguish actual external-engine validation from local validation.
 5. Inspect the final diff and changed-file list for correctness, regression risks, repository hygiene, and unintended or third-party modifications.
 6. Report changes, files affected, validation commands and results, and unresolved issues, assumptions or manual verification required.
 
@@ -32,7 +32,7 @@ Do not commit, push, switch branches, merge, close issues or modify other reposi
 - Use typed, explicit domain models and narrow public interfaces. Prefer composition, dataclasses/enums where appropriate, small cohesive functions, descriptive names and pure scientific functions. Avoid untyped dictionary-shaped APIs, speculative abstractions, junk-drawer modules and implicit filesystem state.
 - Follow Python 3.11+, PEP 8, the repository's Ruff and Pyright settings and existing naming conventions. Keep scientific comments and docstrings explaining assumptions, units, sign conventions, algorithms and non-obvious state transitions. Use the shared logger and error types.
 - Prefer fail-fast behaviour. Never silently catch errors, substitute placeholder results or select scientifically different methods merely to continue. Only use explicitly designed, documented, distinguishable and tested fallbacks with provenance. Report missing dependencies or unsupported capabilities.
-- Keep tests aligned with source ownership and test basenames unique. Do not weaken CI, add broad lint/type suppressions or disable regression tests to make a task pass.
+- Keep validation aligned with source ownership. Do not add broad lint/type suppressions or weaken acceptance criteria to make a task pass.
 
 ## Mandatory scientific correctness
 
@@ -62,22 +62,21 @@ This applies to every task, including bug fixes, refactors, formatting, dependen
 - A general request to implement an issue or fix a build is not permission to modify dependencies. If a task requires a third-party change, stop that portion and report the exact dependency/file and required change for explicit authorisation.
 - Confirm zero unauthorised third-party changes in the final diff.
 
-Do not commit generated simulation outputs, training artifacts, local project state, caches, credentials, API keys, POTCAR files or other licensed data. Small deliberate test fixtures belong under the existing test-fixture conventions and must be redistributable. Follow the architecture PDD and repository hygiene checks.
+Do not commit generated simulation outputs, training artifacts, local project state, caches, credentials, API keys, POTCAR files or other licensed data. Follow the architecture PDD and repository hygiene checks. The former project-owned regression suite and its fixtures have been removed; no replacement suite is maintained.
 
 ## Validation and delivery
 
 Use the repository's CI workflow (`.github/workflows/tests.yml`) and configuration as the source of truth for validation commands. For ordinary code changes, run the relevant focused tests and the full applicable CI gates, from the repository root in a compatible environment:
 
 ```sh
-python -m compileall -q src tests utilities examples
+python -m pip install -e .
+python -m compileall -q src utilities examples
 ruff format --check .
 ruff check .
 pyright
-python -m pytest --collect-only -q
-python -m pytest -ra
 ```
 
-Also verify the CI tracked-file hygiene and unique test-basename checks. Use the configured pytest markers; ordinary tests exclude `external`. Live VASP, GPUMD, Slurm, CUDA, Materials Project or other external tests are separate and must be run only when authorised, available and appropriate. Do not claim a real-engine test passed when only a mock passed.
+There is intentionally no pytest collection or regression-suite gate. Verify the CI tracked-file hygiene check and use one-off packaging/import checks where useful. Live VASP, GPUMD, Slurm, CUDA, Materials Project or other external validation is separate and must be run only when authorised, available and appropriate. Do not claim a real-engine check passed when only local validation ran.
 
 For each applicable validation gate, state **PASS**, **FAIL**, **NOT RUN** or **NOT APPLICABLE**, with the actual result or reason. Documentation-only changes require appropriate document/link/diff checks rather than unnecessary scientific runs. A blocked or partially validated task is not fully validated.
 

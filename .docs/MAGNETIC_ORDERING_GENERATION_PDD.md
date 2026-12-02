@@ -6,6 +6,8 @@
 **Governing documents:** .docs/MASTER_PDD.md, .docs/CODEBASE_ARCHITECTURE_AND_STYLE_PDD.md, .docs/STRUCTURE_GENERATION_PDD.md, .docs/SELECTION_PDD.md, .docs/VASP_PDD.md, .docs/plan/07_INFORMATION_ENTROPY_SELECTION.md  
 **Primary purpose:** Extend NEPFlow generation so that a structural candidate can be expanded into controlled magnetic configurations before information-entropy selection and DFT labelling.
 
+> **Validation-policy supersession (dev, 2026-12-02):** The project-owned regression suite and fixtures were removed. Regression-test references below are historical; do not recreate or maintain that suite. Current acceptance uses static checks and authorised scientific/manual validation.
+
 ---
 
 ## 1. Purpose

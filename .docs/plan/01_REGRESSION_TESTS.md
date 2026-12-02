@@ -6,6 +6,8 @@
 **Governing documents:** `.docs/MASTER_PDD.md`, `.docs/CODEBASE_ARCHITECTURE_AND_STYLE_PDD.md`  
 **Source review:** `.docs/reports/CODEBASE_REVIEW_2026-09-18.md`
 
+> **Superseded on dev (2026-12-02):** This historical plan described a project-owned regression suite that was subsequently removed by the corrective M1 review. It is retained for historical context only and is not an active requirement; no replacement suite is maintained.
+
 ## 1. Objective
 
 Create a reliable regression boundary around the current scientifically important behavior before production code is changed.

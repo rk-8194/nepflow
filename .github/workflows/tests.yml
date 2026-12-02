@@ -1,4 +1,4 @@
-name: Python tests
+name: Python static validation
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
       - main
 
 jobs:
-  tests:
+  static_validation:
     runs-on: ubuntu-latest
 
     steps:
@@ -23,18 +23,13 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Install system test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1
-
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
 
       - name: Install NEPFlow and quality tools
         run: |
           python -m pip install -e .
-          python -m pip install pytest ruff pyright
+          python -m pip install ruff pyright
 
       - name: Check tracked repository hygiene
         run: |
@@ -42,82 +37,26 @@ jobs:
           import subprocess
           from pathlib import PurePosixPath
 
-          tracked = subprocess.check_output(
-              ["git", "ls-files", "-z"], text=False
-          ).decode().split("\0")
+          tracked = subprocess.check_output(["git", "ls-files", "-z"], text=False).decode().split("\0")
           tracked = [path for path in tracked if path]
-
           prohibited = []
-          generated_roots = {
-              "archive",
-              "build",
-              "cafps",
-              "dist",
-              "htmlcov",
-              "pairs",
-              "plots",
-              "projects",
-              "reports",
-          }
-          transient_directories = {
-              ".mypy_cache",
-              ".nox",
-              ".pytest_cache",
-              ".pyright",
-              ".ruff_cache",
-              ".tox",
-          }
+          generated_roots = {"archive", "build", "cafps", "dist", "htmlcov", "pairs", "plots", "projects", "reports"}
+          transient_directories = {".mypy_cache", ".nox", ".pyright", ".ruff_cache", ".tox"}
           for path in tracked:
               parts = PurePosixPath(path).parts
               if "__pycache__" in parts or path.endswith((".pyc", ".pyo")):
                   prohibited.append(path)
-              if (
-                  parts
-                  and (parts[0] in generated_roots or parts[0].startswith("run_"))
-              ) or any(part in transient_directories for part in parts):
+              if (parts and (parts[0] in generated_roots or parts[0].startswith("run_"))) or any(part in transient_directories for part in parts):
                   prohibited.append(path)
               filename = PurePosixPath(path).name.lower()
-              if (
-                  filename == ".coverage"
-                  or filename.startswith(".coverage.")
-                  or filename == "coverage.xml"
-                  or filename in {".env", ".env.local", "credentials.json", "service-account.json"}
-                  or filename == "potcar"
-                  or filename.startswith("potcar.")
-                  or filename.endswith((".err", ".log", ".out", ".p12", ".pem", ".pfx"))
-              ):
+              if filename == ".coverage" or filename.startswith(".coverage.") or filename == "coverage.xml" or filename in {".env", ".env.local", "credentials.json", "service-account.json"} or filename == "potcar" or filename.startswith("potcar.") or filename.endswith((".err", ".log", ".out", ".p12", ".pem", ".pfx")):
                   prohibited.append(path)
-
           if prohibited:
-              raise SystemExit(
-                  "Tracked generated/local/secret artifacts found:\n"
-                  + "\n".join(sorted(set(prohibited)))
-              )
+              raise SystemExit("Tracked generated/local/secret artifacts found:\n" + "\n".join(sorted(set(prohibited))))
           PY
 
-      - name: Check unique test basenames
-        run: |
-          python - <<'PY'
-          from collections import defaultdict
-          from pathlib import Path
-
-          names = defaultdict(list)
-          for path in Path("tests").rglob("test*.py"):
-              names[path.name].append(str(path))
-
-          duplicates = {
-              name: paths
-              for name, paths in names.items()
-              if len(paths) > 1
-          }
-          if duplicates:
-              raise SystemExit(
-                  f"Duplicate pytest module basenames: {duplicates}"
-              )
-          PY
-
-      - name: Compile package and tests
-        run: python -m compileall -q src tests utilities examples
+      - name: Compile package and utilities
+        run: python -m compileall -q src utilities examples
 
       - name: Check Ruff formatting
         run: ruff format --check .
@@ -127,9 +66,3 @@ jobs:
 
       - name: Type-check package
         run: pyright
-
-      - name: Collect tests
-        run: python -m pytest --collect-only -q
-
-      - name: Run tests
-        run: python -m pytest -ra

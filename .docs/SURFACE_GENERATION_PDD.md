@@ -7,6 +7,8 @@
 **Primary owner:** `src/nepflow/stages/generation/perturbations/surfaces.py`  
 **Primary purpose:** Define a physically constrained, orientation-specific surface-cell planner that produces pristine slabs suitable for downstream selection and DFT labelling while remaining close to the project target atom count.
 
+> **Validation-policy supersession (dev, 2026-12-02):** The project-owned regression suite and fixtures were removed. The former pytest acceptance reference is historical; current acceptance uses package/static validation and authorised scientific/manual checks.
+
 ---
 
 ## 1. Purpose
@@ -1139,7 +1141,7 @@ The surface generator satisfies this PDD when:
 15. the global `n_surfaces` count can no longer truncate requested orientation coverage;
 16. no surface defect or adsorbate is introduced by pristine generation;
 17. the output contract can serve as the explicit parent for future adatom and other surface-derived chains;
-18. Ruff, Pyright, and the full repository pytest workflow pass.
+18. Ruff, Pyright, package installation, and compilation pass; authorised scientific/manual checks are recorded separately.
 
 ---
 

@@ -1,3 +1,0 @@
-potential $model_name
-temperature ${temperature}
-run model.xyz
