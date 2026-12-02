@@ -652,7 +652,7 @@ All model parameters exposed in project configuration must either be applied to 
 
 ### Optimisation objective
 
-The campaign optimiser shall fit an inspectable mapping `f(x) → p` with uncertainty from verified eligible observations: effective scientific hyperparameter descriptors and seeds `x` (not atomic descriptors or resource-only settings) to measured physical-property vectors `p` with units, conditions, phase/composition and protocol identity. Acquisition balances predicted residual reduction, exploration and batch diversity. Predictions never substitute for measurements; measured gate failures remain valid observations while execution failures are recorded, count toward budget and supply no fictitious vectors. Normalised weighted residuals and hard gates are explicit; fitting metrics remain separate from physical properties.
+The campaign optimiser shall fit an inspectable mapping `f(x) → p` with uncertainty from verified eligible observations: effective scientific hyperparameter descriptors and seeds `x` (not atomic descriptors or resource-only settings) to measured physical-property vectors `p` with units, conditions, phase/composition and protocol identity. Acquisition balances predicted residual reduction, exploration and batch diversity. Predictions never substitute for measurements; measured gate failures remain valid observations while execution failures are recorded, count toward budget and supply no fictitious vectors. The dataset-owned immutable target set defines an independent absolute scoring tolerance, within-family importance weight, property family and separate mandatory maximum permissible absolute error for each target, plus explicit family weights. Use tolerance-normalised squared residuals, a weighted mean within each family and a weighted mean across families; combine with the separate configured held-out DFT metric terms according to Training PDD §§36, 39–43. Measured scoring and surrogate acquisition use one shared objective/gate evaluator. Hard limits are independent of score and weights; exceeding a scoring tolerance alone does not fail a hard gate. Policy changes require new target-set/campaign identities.
 
 The controller should be able to launch multiple candidate runs that vary selected hyperparameters, for example:
 
@@ -745,7 +745,7 @@ Validation requires:
 - explicit pass/fail;
 - failure reasons and independently evaluated scientific gate outcomes.
 
-A successfully measured out-of-tolerance result is not a failed Slurm job. Validation returns evidence to the campaign; the campaign owns promotion, not Validation.
+A successfully measured result outside a scoring tolerance or hard acceptance limit is not a failed Slurm job; only a failed mandatory limit blocks promotion on that target. Validation returns evidence to the campaign; the campaign owns promotion, not Validation.
 
 ---
 
