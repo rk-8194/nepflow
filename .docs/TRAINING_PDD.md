@@ -626,7 +626,7 @@ campaign(dataset_id, target_set_id, objective_id, search_space_id)
   promote the best ACTUALLY trained and validated eligible model
 ```
 
-The optimisation barrier is batch-synchronous; jobs within a batch are asynchronous. Terminal execution failures, cancellations and pruning are recorded and count toward the declared budget; they never supply fictitious property vectors. A measured value outside tolerance is a valid observation with a failed scientific gate, not a failed Slurm job. Observation eligibility (verified, comparable evidence) is distinct from promotion eligibility (mandatory gates passed).
+The optimisation barrier is batch-synchronous; jobs within a batch are asynchronous. Terminal execution failures, cancellations and pruning are recorded and count toward the declared budget; they never supply fictitious property vectors. A measured value outside a hard acceptance limit is a valid observation with a failed scientific gate, not a failed Slurm job; exceeding the scoring tolerance alone does not fail a hard gate. Observation eligibility (verified, comparable evidence) is distinct from promotion eligibility (mandatory gates passed).
 
 Implementation ownership: [#213](https://github.com/rk-8194/nepflow/issues/213) defines the engine-neutral library, [#214](https://github.com/rk-8194/nepflow/issues/214) the tracked executor, [#215](https://github.com/rk-8194/nepflow/issues/215) reusable GPUMD validation, and [#221](https://github.com/rk-8194/nepflow/issues/221) the workflow handoff. These are target contracts, not claims that the code already implements them.
 
@@ -1134,11 +1134,15 @@ A property reference shall include:
 - target structure definition;
 - numerical target;
 - units;
-- optional uncertainty/tolerance;
+- optional reference uncertainty, distinct from an error tolerance;
+- required finite positive absolute scoring tolerance in the declared property unit;
+- explicit finite nonnegative target importance weight within its declared property family;
+- explicit property family identifier and dataset-owned family importance weight (one per family);
+- explicit hard-gate flag and independent maximum permissible absolute error for a hard gate (null for a soft-only target);
 - source/citation or user-entered provenance;
-- calculation protocol required to reproduce it;
-- importance/weight;
-- whether it is a hard gate or soft objective.
+- calculation protocol required to reproduce it.
+
+The immutable target set owns the family assignment, family weights, scoring tolerances, target weights and hard-gate limits. These are scientific policy, not NEP training loss weights, uncertainty estimates or optimiser hyperparameters. No universal material-specific defaults are permitted. Changes to any of these fields create a new target-set identity and campaign definition; an active campaign cannot silently adopt them. Previously measured evidence may only be reused under an explicit compatibility check of model, reference conditions, units, protocol and source hashes, followed by a new identity-bound comparison/scoring record.
 
 ### 36.1 Example properties
 
@@ -1227,116 +1231,73 @@ Jobs may run concurrently across candidate models and properties. The measured p
 
 ## 39. Property Metric Normalisation
 
-Properties have different units and magnitudes.
+Each target j has an observed value p_j, reference p_ref,j and a finite positive absolute scoring tolerance tau_j, all in the same declared canonical unit. Define:
 
-For multi-objective optimisation, raw errors must not be added directly without normalisation.
+`e_j = p_j - p_ref,j`
 
-Supported normalisation may include:
+`r_j = e_j / tau_j`
 
-- relative error;
-- error divided by target tolerance;
-- error divided by reference uncertainty;
-- user-defined scale.
+`within_tolerance_j = abs(r_j) <= 1`
 
-Example:
+Preserve the signed residual for response analysis. The dimensionless squared residual is the ranking penalty before weighting. A tolerance is an application-specific accuracy scale, not automatically a hard acceptance limit. Reference/measurement uncertainties shall be recorded separately and handled by a declared acceptance policy, never silently substituted for tau_j.
 
-`normalized_error = abs(measured - reference) / tolerance`
-
-The exact formula shall be stored in campaign configuration.
+M1 uses absolute tolerances in canonical units. A user may choose a tolerance based on a percentage of a nonzero reference by explicitly converting it to that unit (e.g. 0.5% of 3.2 Å = 0.016 Å); the stored value is absolute. Do not use relative error for near-zero or sign-changing quantities, or silently guess the scale. Alternative normalisation policies in future must be explicitly versioned and validated.
 
 ---
 
 ## 40. Hard Property Gates
 
-Some properties may be mandatory acceptance criteria.
+A mandatory numeric target has an independent maximum permissible absolute error g_j (finite, positive, in the same unit, and >= tau_j in M1). Its gate passes iff abs(e_j) <= g_j, including the boundary. A soft-only target has no mandatory numeric limit (g_j=null). A weight of zero never disables a mandatory gate. Keep the tolerance flag and gate outcome separate; exceeding the scoring tolerance but remaining within the hard limit is a valid, eligible measurement if all other gates pass.
 
-Examples:
-
-- lattice constant within 2%;
-- C11/C12/C44 each within specified tolerance;
-- correct sign of formation enthalpy;
-- correct phase energetic ordering.
-
-A model that fails a hard gate must not be promoted even if its aggregate fitting loss is excellent.
-
-Hard gates must be evaluated separately from soft optimisation scores.
+Examples of additional hard gates, when supported by an explicit validated protocol, include correct sign of formation enthalpy, correct phase ordering or physical stability. Hard gates cannot be compensated by any other property's accuracy, aggregate score, performance or a surrogate prediction. Missing, invalid or indeterminate required evidence cannot pass. Scientific gate failure is a measured result, not an execution failure.
 
 ---
 
-## 41. Soft Property Objectives
+## 41. Soft Property Objectives and Family Weights
 
-Other properties may contribute to model ranking without being absolute pass/fail gates.
+All configured targets, including mandatory ones, may contribute to ranking via an explicit nonnegative importance weight w_j; hard-gate eligibility is independent of ranking. The dataset owner chooses the tolerance to represent the desired property-specific accuracy and the weight to represent scientific importance for the intended application. They are independent of the training loss coefficients lambda_E/F/V and the hard limit g_j.
 
-Each soft property may have:
+Targets belong to explicitly named property families (e.g. lattice, elasticity, mixing thermodynamics). Each family f has a finite nonnegative importance weight W_f. A positive-weight family must have at least one positive-weight target. Reject missing/unknown family identifiers, orphan family weights, nonfinite/negative weights or ambiguous policy. Zero-weight families and zero-weight targets do not contribute to the scalar objective but still require their configured measurements and hard gates. A campaign must have at least one active scientific objective (physical or held-out DFT).
 
-- target;
-- tolerance;
-- normalisation;
-- weight.
-
-The campaign objective can then include a weighted property score, with explicit normalised residuals and weights. A measured out-of-tolerance property remains an observation even if its gate fails.
+Family weighting prevents the number of sampled compositions, temperatures or tensor components from silently deciding the relative importance of properties.
 
 ---
 
 ## 42. Multi-Objective Model Optimisation
 
-Model quality is inherently multi-objective.
+Model quality includes physical properties, held-out DFT energy/force/virial accuracy, stability and computational performance. GPUMD performance is subordinate to scientific accuracy and may only break comparable accuracy ties under the declared policy. The optimiser remains replaceable; future Pareto strategies are permitted but must obey the same independent scientific gates.
 
-Potential objectives include:
+### 42.1 M1 weighted scalar objective
 
-- energy accuracy;
-- force accuracy;
-- virial accuracy;
-- physical-property fidelity;
-- stability;
-- model complexity;
-- GPUMD simulation performance;
-- runtime cost.
+For each positive-weight family f, define its loss as the weighted mean of squared normalised residuals over its targets:
 
-GPUMD simulation performance is a secondary objective. Required accuracy and physical-property gates take precedence. A runtime advantage must not compensate for a material failure in energy, force, virial, stability, or required property accuracy.
+`L_f = sum_{j in f}(w_j * r_j**2) / sum_{j in f}(w_j)`
 
-The campaign shall support either:
+The normalised physical-property loss is:
 
-- explicit weighted scalar objective; or
-- Pareto-based optimisation.
+`L_phys = sum_f(W_f * L_f) / sum_f(W_f)`
 
-### 42.1 Weighted objective
+where both family sums include positive-weight families only. If no physical family is active, the physical contribution is explicitly disabled (zero contribution, not a missing measurement fallback); the campaign must have a positive-weight held-out DFT objective.
 
-A weighted objective must expose every coefficient.
+The M1 combined accuracy objective is:
 
-No hidden weighting is permitted.
+`J = property_weight_multiplier * L_phys + sum_m(weight_m * (metric_m / scale_m)**2)`
 
-### 42.2 Pareto optimisation
+The second term is the existing separate held-out DFT metric group with explicitly configured scales, weights and independent static gate maxima. A zero physical multiplier disables the physical ranking contribution but never its required observations or gates. Reject a campaign with no effective positive objective weight.
 
-A Pareto approach may preserve multiple candidate potentials with different strengths.
+Record the formula/version, full coefficient policy and per-target effective contributions (including both family normalisations and physical multiplier), per-family losses and contributions, physical loss, separate static terms and total. For a disabled contribution record its explicit status; missing/invalid measurements must not be replaced by zero. Both measured scoring and acquisition over predicted physical-property draws shall use exactly the same loss and gate policy through one shared pure evaluator (not duplicated arithmetic); predicted values never become measured observations. GPUMD runtime and complexity do not enter M1 accuracy loss.
 
-For example:
+### 42.2 Future Pareto optimisation
 
-- one model with best force RMSE;
-- one with best elastic properties;
-- one with lower computational cost.
-
-Promotion policy may then select one or more models.
+A future version may preserve multiple measured candidates with different strengths, subject to mandatory gates and explicit promotion policy. It must not silently replace the declared M1 scalar objective.
 
 ---
 
-## 43. Example Conceptual Objective
+## 43. Example and acceptance invariants
 
-A campaign may define a score conceptually as:
+For illustrative equal-weight single-target lattice and elasticity families, a 10% lattice-parameter error with a 0.5% scoring tolerance gives r²=400; a 10% elastic-constant error with a 10% scoring tolerance gives r²=1. Their relative penalty is 400:1. With equal family weights the physical loss is (400+1)/2=200.5. If the lattice hard limit is 1%, that candidate is ineligible irrespective of its total score. These percentages are illustrative, not universally approved defaults; the M1 target file stores corresponding absolute values.
 
-`score = w_E * E_error + w_F * F_error + w_V * V_error + w_P * property_error + w_C * complexity_penalty + w_T * gpumd_runtime_penalty`
-
-where each component is normalised.
-
-This PDD does not mandate this exact formula.
-
-The important requirement is that:
-
-- each component is separately reported;
-- normalisation is explicit;
-- weights are explicit;
-- hard gates are evaluated independently;
-- GPUMD runtime/performance cannot compensate for failure of mandatory accuracy or physical-property gates.
+Within any family, adding identically distributed comparison points with the same average weighted squared residual must not increase that family's influence. Doubling all within-family weights or all active family weights leaves the normalised physical loss unchanged. Changing relative importance changes ranking but never independent gate outcomes. A measured candidate beyond tau but within g remains eligible if all other mandatory gates pass. A complete gate-failed candidate retains a finite measured score for learning; a partial/invalid suite has no comparable score. The campaign selects the best actually measured eligible vector, not a predicted global optimum.
 
 ---
 
