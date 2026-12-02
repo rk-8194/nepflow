@@ -1,0 +1,20 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "static_prediction",
+  "version": "v1",
+  "kind": "template",
+  "templates": ["run.in"],
+  "resources": ["run.in"],
+  "inputs": [
+    {"name": "structure", "relative_path": "model.xyz", "required": true},
+    {"name": "potential", "relative_path": "nep.txt", "required": true}
+  ],
+  "outputs": [
+    {"name": "prediction", "relative_path": "out.xyz", "required": true}
+  ],
+  "parameters": [
+    {"name": "model_name", "kind": "str", "required": true},
+    {"name": "temperature", "kind": "float", "required": true}
+  ]
+}

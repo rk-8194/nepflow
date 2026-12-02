@@ -1,0 +1,20 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "toy",
+  "protocol": "python_driver",
+  "version": "v1",
+  "kind": "driver",
+  "templates": ["driver_config.txt"],
+  "resources": ["driver.py", "defaults.txt", "driver_config.txt"],
+  "inputs": [
+    {"name": "dataset", "relative_path": "input/data.csv", "required": true},
+    {"name": "metadata", "relative_path": "input/meta.json", "required": true}
+  ],
+  "outputs": [
+    {"name": "result", "relative_path": "output/result.json", "required": true}
+  ],
+  "parameters": [
+    {"name": "scale", "kind": "int", "required": true, "choices": [1, 2, 4]},
+    {"name": "verbose", "kind": "bool", "required": false}
+  ]
+}

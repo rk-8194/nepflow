@@ -30,6 +30,23 @@ package-dir = {"" = "src"}
 where = ["src"]
 include = ["nepflow*"]
 
+[tool.setuptools.package-data]
+nepflow.job_library = [
+    "*/*/*/protocol.json",
+    "*/*/*/*.in",
+    "*/*/*/**/*.in",
+    "*/*/*/*.txt",
+    "*/*/*/**/*.txt",
+    "*/*/*/*.sh",
+    "*/*/*/**/*.sh",
+    "*/*/*/*.bash",
+    "*/*/*/**/*.bash",
+    "*/*/*/*.template",
+    "*/*/*/**/*.template",
+    "*/*/*/driver.py",
+    "*/*/*/**/driver.py",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
