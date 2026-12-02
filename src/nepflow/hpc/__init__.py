@@ -23,6 +23,12 @@ from .resources import (
     require_resolvable_command_without_prologue,
 )
 from .scheduler import Scheduler
+from .scientific_jobs import (
+    ScientificExecutionSpec,
+    ScientificJobEvidence,
+    ScientificJobStatus,
+    TrackedScientificJobExecutor,
+)
 from .slurm import (
     SlurmScheduler,
     map_slurm_state,
@@ -44,11 +50,15 @@ __all__ = [
     "QueueStatusResult",
     "ReconciledJobResult",
     "Scheduler",
+    "ScientificExecutionSpec",
+    "ScientificJobEvidence",
+    "ScientificJobStatus",
     "SchedulerJobState",
     "SITE_ENVIRONMENT_PROLOGUE",
     "SlurmJobRecord",
     "SlurmScheduler",
     "SubmissionResult",
+    "TrackedScientificJobExecutor",
     "map_slurm_state",
     "load_site_environment_prologue",
     "normalize_site_environment_prologue",
