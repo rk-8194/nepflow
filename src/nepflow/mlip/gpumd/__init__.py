@@ -10,6 +10,17 @@ from .lattice import (
     prepare_lattice_job,
     prepare_relaxation_job,
 )
+from .melting import (
+    MeltingDriverResult,
+    MeltingProtocol,
+    PhaseGrowthResult,
+    build_melting_driver_command,
+    classify_phase_growth,
+    load_melting_protocol,
+    parse_melting_result,
+    prepare_melting_job,
+    run_two_phase_melting,
+)
 
 __all__ = [
     "EquationOfStateCurve",
@@ -17,12 +28,21 @@ __all__ = [
     "GpumdBackend",
     "GpumdStaticInput",
     "LatticeMeasurement",
+    "MeltingDriverResult",
+    "MeltingProtocol",
+    "PhaseGrowthResult",
+    "build_melting_driver_command",
+    "classify_phase_growth",
     "parse_eos_result",
     "parse_elastic_result",
     "parse_lattice_result",
     "parse_relaxation_result",
+    "parse_melting_result",
     "prepare_eos_job",
     "prepare_elastic_job",
     "prepare_lattice_job",
     "prepare_relaxation_job",
+    "prepare_melting_job",
+    "load_melting_protocol",
+    "run_two_phase_melting",
 ]

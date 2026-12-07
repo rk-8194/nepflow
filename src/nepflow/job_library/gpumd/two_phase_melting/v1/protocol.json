@@ -1,0 +1,20 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "two_phase_melting",
+  "version": "v1",
+  "kind": "driver",
+  "templates": [],
+  "resources": ["driver.py", "settings.json"],
+  "inputs": [
+    {"name": "two_phase_xyz", "relative_path": "two_phase.xyz", "required": true},
+    {"name": "solid_reference_xyz", "relative_path": "solid_reference.xyz", "required": true},
+    {"name": "liquid_reference_xyz", "relative_path": "liquid_reference.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true},
+    {"name": "melting_request_json", "relative_path": "melting_request.json", "required": true}
+  ],
+  "outputs": [
+    {"name": "melting_result_json", "relative_path": "melting_result.json", "required": true}
+  ],
+  "parameters": []
+}
