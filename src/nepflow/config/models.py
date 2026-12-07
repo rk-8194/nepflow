@@ -524,6 +524,7 @@ class ValidationConfig:
 
     enabled: bool = True
     model_run_id: str | None = None
+    target_set_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

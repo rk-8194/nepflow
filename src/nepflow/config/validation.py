@@ -8,6 +8,7 @@ from typing import Any
 from ase.data import chemical_symbols
 
 from nepflow.errors import ConfigurationError
+from nepflow.io.paths import validate_project_relative_path
 
 from .models import (
     ALL_SOURCES,
@@ -109,6 +110,27 @@ def validate_config(
         )
     if config.project.config_version != config.schema_version:
         raise ConfigurationError("project.config_version must match the root schema_version")
+
+    if config.validation.target_set_path is not None:
+        target_path_text = str(config.validation.target_set_path)
+        if target_path_text.startswith("~") or "\\" in target_path_text:
+            raise ConfigurationError(
+                "validate.target_set_path must be a project-relative POSIX path"
+            )
+        try:
+            validate_project_relative_path(
+                config.validation.target_set_path,
+                field="validate.target_set_path",
+                error_type=ConfigurationError,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(
+                "validate.target_set_path must be a project-relative path"
+            ) from exc
+        if not config.validation.enabled:
+            raise ConfigurationError(
+                "validate.target_set_path requires validation to be enabled"
+            )
 
     if require_scientific_fields and not config.composition.elements:
         raise ConfigurationError("Required configuration composition.elements is missing")

@@ -43,6 +43,13 @@ from .models import (
     ValidationArtifactMetadata,
     ValidationRunRecord,
 )
+from .properties import (
+    SUPPORTED_PROPERTY_QUANTITIES,
+    PropertyObservation,
+    PropertyProtocolSpec,
+    PropertyTarget,
+    PropertyTargetSet,
+)
 from .structures import GeneratedStructureRecord, StructureProvenance
 from .units import (
     CARTESIAN_3X3_COMPONENT_ORDER,
@@ -98,6 +105,11 @@ __all__ = [
     "ValidationArtifactMetadata",
     "ValidationRunIdentity",
     "ValidationRunRecord",
+    "SUPPORTED_PROPERTY_QUANTITIES",
+    "PropertyObservation",
+    "PropertyProtocolSpec",
+    "PropertyTarget",
+    "PropertyTargetSet",
     "annotate_structure_id",
     "annotate_structure_ids",
     "annotate_candidate_id",

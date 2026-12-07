@@ -343,7 +343,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "gpumd": frozenset({"enabled", "model_run_id"}),
-    "validate": frozenset({"model_run_id"}),
+    "validate": frozenset({"model_run_id", "target_set_path"}),
     "slurm": frozenset(
         {
             "enabled",

@@ -31,6 +31,12 @@ from .reconciliation import (
     ValidationReconciliationResult,
 )
 from .resolution import ResolvedModelDataset, resolve_model_dataset
+from .targets import (
+    ResolvedPropertyTarget,
+    ResolvedPropertyTargetSet,
+    load_property_target_set,
+    resolve_property_target_set,
+)
 from .stage import ValidationStage, ValidationStageResult
 
 __all__ = [
@@ -60,4 +66,8 @@ __all__ = [
     "cell_perpendicular_heights_angstrom",
     "prepare_validation_cases",
     "resolve_model_dataset",
+    "ResolvedPropertyTarget",
+    "ResolvedPropertyTargetSet",
+    "load_property_target_set",
+    "resolve_property_target_set",
 ]

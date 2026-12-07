@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from nepflow.errors import ConfigurationError
+from nepflow.io.paths import validate_project_relative_path
 
 from .models import (
     ALL_SOURCES,
@@ -1000,9 +1001,27 @@ def parse_validation(
         "model_run_id",
         "validation.model_run_id",
     )
+    target_set_raw = values.get("target_set_path", "").strip()
+    target_set_path = None
+    if target_set_raw:
+        if target_set_raw.startswith("~") or "\\" in target_set_raw:
+            raise ConfigurationError(
+                "validate.target_set_path must be a project-relative POSIX path"
+            )
+        try:
+            target_set_path = validate_project_relative_path(
+                target_set_raw,
+                field="validate.target_set_path",
+                error_type=ConfigurationError,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(
+                "validate.target_set_path must be a project-relative path"
+            ) from exc
     return ValidationConfig(
         enabled=_parse_bool(gpumd_values.get("enabled", "true"), "gpumd.enabled"),
         model_run_id=_optional_string(model_run_id),
+        target_set_path=target_set_path,
     )
 
 

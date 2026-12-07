@@ -184,6 +184,14 @@ The project configuration is stored in the project `config/` directory. Edit it 
 - structure generation settings
 - VASP, NEP, GPUMD, and SLURM options
 
+Physical-property targets are opt-in and must reference a project-owned,
+versioned target file. For example, a project may add this pointer to its
+`[validate]` section after providing its own scientifically sourced file:
+
+```ini
+# target_set_path = config/validation/properties.json
+```
+
 ## Notes
 
 - If a run is interrupted, rerun the same command to continue from the saved state.
