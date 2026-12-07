@@ -4,7 +4,7 @@
   "protocol": "static_prediction",
   "version": "v1",
   "kind": "template",
-  "templates": ["run.in"],
+  "templates": [],
   "resources": ["run.in"],
   "inputs": [
     {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
@@ -13,11 +13,5 @@
   "outputs": [
     {"name": "out_xyz", "relative_path": "out.xyz", "required": true}
   ],
-  "parameters": [
-    {"name": "replicate_x", "kind": "int", "required": true},
-    {"name": "replicate_y", "kind": "int", "required": true},
-    {"name": "replicate_z", "kind": "int", "required": true},
-    {"name": "potential_filename", "kind": "str", "required": true, "choices": ["nep.txt"]},
-    {"name": "output_filename", "kind": "str", "required": true, "choices": ["out.xyz"]}
-  ]
+  "parameters": []
 }

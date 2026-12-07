@@ -31,7 +31,6 @@ from nepflow.job_library import (
     JobRequest,
     MaterializedJob,
     materialize_job,
-    render_job_template,
 )
 from nepflow.mlip.simulation import (
     PredictionRuntimeMetadata,
@@ -125,6 +124,76 @@ def _last_frame(path: Path) -> Atoms:
     return frames[-1]
 
 
+def _input_atoms(request: StaticPredictionRequest, replicates: tuple[int, int, int]) -> Atoms:
+    """Build the exact replicated model input once, before materialization."""
+
+    expected = (
+        request.expected_species,
+        request.expected_positions_angstrom,
+        request.expected_cell_angstrom,
+        request.expected_pbc,
+    )
+    if (
+        request.expected_species is not None
+        and request.expected_positions_angstrom is not None
+        and request.expected_cell_angstrom is not None
+        and request.expected_pbc is not None
+    ):
+        atoms = Atoms(
+            symbols=list(request.expected_species),
+            positions=np.asarray(request.expected_positions_angstrom, dtype=float),
+            cell=np.asarray(request.expected_cell_angstrom, dtype=float),
+            pbc=request.expected_pbc,
+        )
+        if len(atoms) != request.atom_count:
+            raise MlipError("GPUMD expected replicated geometry does not match atom_count")
+        return atoms
+    base_fields = (
+        request.species,
+        request.positions_angstrom,
+        request.cell_angstrom,
+        request.pbc,
+    )
+    if any(value is not None for value in base_fields) and not all(
+        value is not None for value in base_fields
+    ):
+        raise MlipError("GPUMD base geometry is incomplete")
+    if request.species is not None:
+        if (
+            request.positions_angstrom is None
+            or request.cell_angstrom is None
+            or request.pbc is None
+        ):
+            raise MlipError("GPUMD base geometry is incomplete")
+        base = Atoms(
+            symbols=list(request.species),
+            positions=np.asarray(request.positions_angstrom, dtype=float),
+            cell=np.asarray(request.cell_angstrom, dtype=float),
+            pbc=request.pbc,
+        )
+    else:
+        input_path = Path(request.input_path)
+        if not input_path.is_file() or input_path.is_symlink():
+            raise FileNotFoundError(f"GPUMD model input not found: {input_path}")
+        try:
+            parsed = ase_read(str(input_path), index=0, format="extxyz")
+        except Exception as exc:
+            raise MlipError(f"Could not parse GPUMD model input: {input_path}") from exc
+        if not isinstance(parsed, Atoms):
+            raise MlipError(f"GPUMD model input is not one ASE structure: {input_path}")
+        base = parsed
+    expected_count = len(base) * int(np.prod(replicates))
+    if expected_count != request.atom_count:
+        raise MlipError("GPUMD replicated base geometry does not match request.atom_count")
+    try:
+        atoms = base.repeat(replicates)
+    except Exception as exc:
+        raise MlipError("Could not replicate GPUMD base model geometry") from exc
+    if len(atoms) != request.atom_count:
+        raise MlipError("GPUMD replicated model geometry does not match atom_count")
+    return atoms
+
+
 class GpumdBackend:
     """Render inputs and parse one-step GPUMD static predictions.
 
@@ -159,7 +228,7 @@ class GpumdBackend:
         output_filename: str = "out.xyz",
         registry: JobRegistry | None = None,
     ) -> str:
-        """Render a one-step GPUMD input for positive replicate factors."""
+        """Return the packaged literal GPUMD input for positive replicate factors."""
         values = tuple(replicates)
         if (
             len(values) != 3
@@ -167,31 +236,13 @@ class GpumdBackend:
             or any(value < 1 for value in values)
         ):
             raise ValueError("GPUMD replicate factors must be three positive integers")
-        if (
-            not potential_filename
-            or Path(potential_filename).name != potential_filename
-            or "\\" in potential_filename
-        ):
-            raise ValueError("GPUMD potential filename must be a local filename")
-        if (
-            not output_filename
-            or Path(output_filename).name != output_filename
-            or "\\" in output_filename
-        ):
-            raise ValueError("GPUMD output filename must be a local filename")
+        if potential_filename != "nep.txt":
+            raise ValueError("GPUMD static prediction requires potential_filename='nep.txt'")
+        if output_filename != "out.xyz":
+            raise ValueError("GPUMD static prediction requires output_filename='out.xyz'")
         active_registry = registry or JobRegistry()
-        definition = active_registry.resolve(JobKey("gpumd", "static_prediction", "v1"))
-        return render_job_template(
-            definition,
-            "run.in",
-            {
-                "replicate_x": values[0],
-                "replicate_y": values[1],
-                "replicate_z": values[2],
-                "potential_filename": potential_filename,
-                "output_filename": output_filename,
-            },
-            registry=active_registry,
+        return active_registry.resource_bytes(
+            JobKey("gpumd", "static_prediction", "v1"), "run.in"
         ).decode("utf-8")
 
     def prepare_inputs(
@@ -203,9 +254,9 @@ class GpumdBackend:
     ) -> GpumdStaticInput:
         """Materialize verified model/input artifacts and return their paths.
 
-        Input geometry is serialized as extxyz when supplied on the request;
-        otherwise the requested source file is copied.  Missing files or hash
-        mismatches raise and no prediction is inferred.
+        Input geometry is serialized as the exact expected replicated geometry,
+        or as one explicit repeat of the supplied base structure. Missing files
+        or hash mismatches raise and no prediction is inferred.
         """
         artifact = request.model.artifact
         if artifact is None:
@@ -226,52 +277,29 @@ class GpumdBackend:
             potential_filename=potential_filename,
         )
         values = tuple(replicates)
-        input_path = Path(request.input_path)
         working_directory = Path(request.working_directory)
         working_directory.mkdir(parents=True, exist_ok=True)
         working_input_path = working_directory / "model.xyz"
-        if request.species is not None and request.positions_angstrom is not None:
-            if request.cell_angstrom is None or request.pbc is None:
+        atoms = _input_atoms(request, values)
+        rendered = StringIO()
+        ase_write(
+            rendered,
+            atoms,
+            format="extxyz",
+            write_info=False,
+            write_results=False,
+        )
+        rendered_bytes = rendered.getvalue().encode("utf-8")
+        if working_input_path.exists():
+            if working_input_path.is_symlink() or not working_input_path.is_file():
+                raise MlipError(f"GPUMD model input is not a regular file: {working_input_path}")
+            if working_input_path.read_bytes() != rendered_bytes:
                 raise MlipError(
-                    "GPUMD input materialization requires cell and periodic-boundary metadata"
+                    "Existing GPUMD model input differs from the requested geometry: "
+                    f"{working_input_path}"
                 )
-            atoms = Atoms(
-                symbols=list(request.species),
-                positions=np.asarray(request.positions_angstrom, dtype=float),
-                cell=np.asarray(request.cell_angstrom, dtype=float),
-                pbc=request.pbc,
-            )
-            rendered = StringIO()
-            ase_write(
-                rendered,
-                atoms,
-                format="extxyz",
-                write_info=False,
-                write_results=False,
-            )
-            rendered_bytes = rendered.getvalue().encode("utf-8")
-            if working_input_path.exists():
-                if working_input_path.is_symlink() or not working_input_path.is_file():
-                    raise MlipError(f"GPUMD model input is not a regular file: {working_input_path}")
-                if working_input_path.read_bytes() != rendered_bytes:
-                    raise MlipError(
-                        f"Existing GPUMD model input differs from the requested geometry: {working_input_path}"
-                    )
-            else:
-                atomic_write_bytes(working_input_path, rendered_bytes)
-        elif not input_path.is_file():
-            raise FileNotFoundError(f"GPUMD model input not found: {input_path}")
-        elif input_path.resolve() != working_input_path.resolve():
-            source_bytes = input_path.read_bytes()
-            if working_input_path.exists():
-                if working_input_path.is_symlink() or not working_input_path.is_file():
-                    raise MlipError(f"GPUMD model input is not a regular file: {working_input_path}")
-                if working_input_path.read_bytes() != source_bytes:
-                    raise MlipError(
-                        f"Existing GPUMD model input differs from the requested source: {working_input_path}"
-                    )
-            else:
-                atomic_write_bytes(working_input_path, source_bytes)
+        else:
+            atomic_write_bytes(working_input_path, rendered_bytes)
 
         model_sha256 = sha256_file(working_input_path, error_type=MlipError)
         if model_sha256 is None:
@@ -282,13 +310,7 @@ class GpumdBackend:
             JobRequest(
                 key=key,
                 working_directory=working_directory,
-                parameters={
-                    "replicate_x": values[0],
-                    "replicate_y": values[1],
-                    "replicate_z": values[2],
-                    "potential_filename": potential_filename,
-                    "output_filename": "out.xyz",
-                },
+                parameters={},
                 inputs=(
                     JobInputBinding("model_xyz", working_input_path, model_sha256),
                     JobInputBinding("nep_txt", source_potential, artifact.model.sha256),
@@ -304,7 +326,10 @@ class GpumdBackend:
         run_in_path = working_directory / "run.in"
         output_path = working_directory / "out.xyz"
         if run_in_path.read_text(encoding="utf-8") != content:
-            raise MlipError(f"Materialized GPUMD run.in differs from the requested protocol: {run_in_path}")
+            raise MlipError(
+                "Materialized GPUMD run.in differs from the requested protocol: "
+                f"{run_in_path}"
+            )
         return GpumdStaticInput(
             working_input_path,
             run_in_path,

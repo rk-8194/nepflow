@@ -129,7 +129,12 @@ def prepare_validation_cases(
     cases: list[ValidationCaseSpec] = []
     references = resolved.test_references()
     for ordinal, reference in enumerate(references):
-        case_dir = potential_dir / "validation" / f"case_{ordinal:04d}"
+        case_dir = (
+            potential_dir
+            / "validation"
+            / f"case_{ordinal:04d}"
+            / protocol_sha256
+        )
         replicates = calculate_cell_replicates_for_cutoff(
             reference.cell_angstrom,
             cutoff,

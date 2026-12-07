@@ -1,6 +1,5 @@
-replicate ${replicate_x} ${replicate_y} ${replicate_z}
-potential ${potential_filename}
+potential nep.txt
 ensemble nve
 time_step 0
-dump_xyz 1 ${output_filename} precision double force potential virial
+dump_xyz 1 out.xyz precision double force potential virial
 run 1
