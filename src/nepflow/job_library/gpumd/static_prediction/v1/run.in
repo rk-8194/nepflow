@@ -1,0 +1,6 @@
+replicate ${replicate_x} ${replicate_y} ${replicate_z}
+potential ${potential_filename}
+ensemble nve
+time_step 0
+dump_xyz 1 ${output_filename} precision double force potential virial
+run 1

@@ -22,6 +22,7 @@ from .protocols import ValidationPreparation
 from .reconciliation import (
     ValidationReconciliationOrchestrator,
     ValidationReconciliationResult,
+    latest_verified_attempt_directory,
 )
 from .resolution import resolve_model_dataset
 
@@ -150,16 +151,14 @@ class ValidationStage:
         predictions: list[StaticPrediction] = []
         for case in preparation.cases:
             request = case.static_prediction_request(resolved.model_run)
+            attempt_directory = latest_verified_attempt_directory(state_store, case)
+            output_path = attempt_directory / "out.xyz"
             parser = getattr(backend, "parse_prediction", None)
             if callable(parser):
                 parse = cast(Callable[..., StaticPrediction], parser)
-                predictions.append(parse(request, case.output_path))
+                predictions.append(parse(request, output_path))
                 continue
-            predictor = getattr(backend, "predict", None)
-            if not callable(predictor):
-                raise StateError("Validation backend must implement parse_prediction or predict")
-            predict = cast(Callable[..., StaticPrediction], predictor)
-            predictions.append(predict(request))
+            raise StateError("Validation backend must implement parse_prediction")
         return tuple(predictions)
 
     def _resources(self, context: StageContext | None) -> JobResources | None:
@@ -208,7 +207,19 @@ class ValidationStage:
             validation_run = ValidationRunIdentity(
                 resolved.model_run_id,
                 resolved.dataset_id,
-                {"backend_command": list(command), "case_schema": preparation.schema_version},
+                {
+                    "backend_command": list(command),
+                    "case_schema": preparation.schema_version,
+                    "protocol_key": preparation.protocol_key,
+                    "protocol_sha256": preparation.protocol_sha256,
+                    "case_bindings": [
+                        {
+                            "case_id": case.case_id,
+                            "scientific_job_run_id": case.scientific_job_run_id,
+                        }
+                        for case in preparation.cases
+                    ],
+                },
             )
             orchestrator = ValidationReconciliationOrchestrator(
                 validation_run=validation_run,
@@ -225,7 +236,27 @@ class ValidationStage:
                     load_site_environment_prologue(project_dir) if active is not None else ()
                 ),
             )
-        execution = orchestrator.reconcile_once()
+        self.orchestrator = orchestrator
+        persistent = False
+        poll_interval = 0
+        slurm_deadline = None
+        if active is not None:
+            config = active.config
+            persistent = bool(
+                not active.local_mode
+                and config is not None
+                and getattr(config.slurm, "enabled", False)
+            )
+            if config is not None:
+                poll_interval = int(config.slurm.poll_interval)
+            slurm_deadline = active.slurm_deadline
+        if persistent:
+            execution = orchestrator.reconcile_until_terminal(
+                poll_interval_seconds=poll_interval,
+                slurm_deadline=slurm_deadline,
+            )
+        else:
+            execution = orchestrator.reconcile_once()
         metrics = None
         if execution.all_successful:
             predictions = tuple(

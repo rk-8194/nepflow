@@ -8,6 +8,7 @@ These records are the small, explicit boundary shared by those components.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -25,8 +26,9 @@ from nepflow.io.hashing import sha256_canonical_json
 from nepflow.io.json import to_jsonable
 from nepflow.mlip.simulation import StaticPredictionRequest
 
-VALIDATION_CASE_SCHEMA = "nepflow.validation_case.v1"
-VALIDATION_PREPARATION_SCHEMA = "nepflow.validation_preparation.v1"
+VALIDATION_CASE_SCHEMA = "nepflow.validation_case.v2"
+VALIDATION_PREPARATION_SCHEMA = "nepflow.validation_preparation.v2"
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 AtomMapping = tuple[tuple[int, int, int, int], ...]
 
@@ -219,10 +221,13 @@ class ValidationCaseSpec:
     input_path: Path
     working_directory: Path
     output_path: Path
+    protocol_key: str
+    protocol_sha256: str
     replicates: tuple[int, int, int] = (1, 1, 1)
     virial_requested: bool = False
     schema_version: str = VALIDATION_CASE_SCHEMA
     atom_mapping: AtomMapping = ()
+    scientific_job_run_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.schema_version != VALIDATION_CASE_SCHEMA:
@@ -235,6 +240,15 @@ class ValidationCaseSpec:
             if not value:
                 raise ValidationError(f"validation case {name} must not be blank")
             object.__setattr__(self, name, value)
+        if not isinstance(self.protocol_key, str) or not self.protocol_key.strip():
+            raise ValidationError("validation case protocol_key must not be blank")
+        object.__setattr__(self, "protocol_key", self.protocol_key.strip())
+        if not isinstance(self.protocol_sha256, str) or _SHA256.fullmatch(self.protocol_sha256) is None:
+            raise ValidationError("validation case protocol_sha256 must be a lowercase SHA-256 digest")
+        if self.scientific_job_run_id is not None:
+            if not isinstance(self.scientific_job_run_id, str) or not self.scientific_job_run_id.strip():
+                raise ValidationError("validation case scientific_job_run_id must be nonblank when populated")
+            object.__setattr__(self, "scientific_job_run_id", self.scientific_job_run_id.strip())
         if self.ordinal < 0:
             raise ValidationError("validation case ordinal cannot be negative")
         replicates = tuple(int(value) for value in self.replicates)
@@ -281,11 +295,14 @@ class ValidationCaseSpec:
         expected_case_id = "validation_case_" + sha256_canonical_json(
             {
                 "schema_version": VALIDATION_CASE_SCHEMA,
+                "protocol_key": self.protocol_key,
+                "protocol_sha256": self.protocol_sha256,
                 "ordinal": int(self.ordinal),
                 "model_run_id": str(self.model_run_id),
                 "dataset_id": str(self.dataset_id),
                 "structure_id": self.reference.structure_id,
                 "replicates": [int(value) for value in self.replicates],
+                "virial_requested": bool(self.virial_requested),
             }
         )
         if self.case_id != expected_case_id:
@@ -302,16 +319,21 @@ class ValidationCaseSpec:
         input_path: Path,
         working_directory: Path,
         output_path: Path,
+        protocol_key: str,
+        protocol_sha256: str,
         replicates: tuple[int, int, int] = (1, 1, 1),
         virial_requested: bool = False,
     ) -> "ValidationCaseSpec":
         payload = {
             "schema_version": VALIDATION_CASE_SCHEMA,
+            "protocol_key": protocol_key,
+            "protocol_sha256": protocol_sha256,
             "ordinal": int(ordinal),
             "model_run_id": str(model_run_id),
             "dataset_id": str(dataset_id),
             "structure_id": reference.structure_id,
             "replicates": [int(value) for value in replicates],
+            "virial_requested": bool(virial_requested),
         }
         case_id = "validation_case_" + sha256_canonical_json(payload)
         return cls(
@@ -323,6 +345,8 @@ class ValidationCaseSpec:
             input_path=input_path,
             working_directory=working_directory,
             output_path=output_path,
+            protocol_key=protocol_key,
+            protocol_sha256=protocol_sha256,
             replicates=replicates,
             virial_requested=virial_requested,
         )
@@ -404,10 +428,13 @@ class ValidationCaseSpec:
             "ordinal": self.ordinal,
             "model_run_id": self.model_run_id,
             "dataset_id": self.dataset_id,
+            "protocol_key": self.protocol_key,
+            "protocol_sha256": self.protocol_sha256,
             "structure_id": self.structure_id,
             "input_path": str(self.input_path),
             "working_directory": str(self.working_directory),
             "output_path": str(self.output_path),
+            "scientific_job_run_id": self.scientific_job_run_id,
             "replicates": list(self.replicates),
             "virial_requested": self.virial_requested,
             "reference": self.reference.to_dict(),
@@ -447,10 +474,17 @@ class ValidationCaseSpec:
                 input_path=Path(str(value["input_path"])),
                 working_directory=Path(str(value["working_directory"])),
                 output_path=Path(str(value["output_path"])),
+                protocol_key=str(value["protocol_key"]),
+                protocol_sha256=str(value["protocol_sha256"]),
                 replicates=_replicates(value.get("replicates", (1, 1, 1))),
                 virial_requested=bool(value.get("virial_requested", False)),
                 schema_version=str(value["schema_version"]),
                 atom_mapping=mapping,
+                scientific_job_run_id=(
+                    None
+                    if value.get("scientific_job_run_id") is None
+                    else str(value["scientific_job_run_id"])
+                ),
             )
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             raise ValidationError(f"persisted validation case is missing {exc.args[0]!r}") from exc
@@ -465,6 +499,8 @@ class ValidationPreparation:
     model_path: Path
     dataset_path: Path
     cases: tuple[ValidationCaseSpec, ...]
+    protocol_key: str
+    protocol_sha256: str
     schema_version: str = VALIDATION_PREPARATION_SCHEMA
 
     def __post_init__(self) -> None:
@@ -475,6 +511,11 @@ class ValidationPreparation:
             )
         if not str(self.model_run_id).strip() or not str(self.dataset_id).strip():
             raise ValidationError("validation preparation requires model and dataset IDs")
+        if not isinstance(self.protocol_key, str) or not self.protocol_key.strip():
+            raise ValidationError("validation preparation protocol_key must not be blank")
+        object.__setattr__(self, "protocol_key", self.protocol_key.strip())
+        if not isinstance(self.protocol_sha256, str) or _SHA256.fullmatch(self.protocol_sha256) is None:
+            raise ValidationError("validation preparation protocol_sha256 must be a lowercase SHA-256 digest")
         object.__setattr__(self, "model_path", Path(self.model_path))
         object.__setattr__(self, "dataset_path", Path(self.dataset_path))
         cases = tuple(self.cases)
@@ -483,6 +524,10 @@ class ValidationPreparation:
         for case in cases:
             if case.model_run_id != self.model_run_id or case.dataset_id != self.dataset_id:
                 raise ValidationError("validation case identity does not match preparation")
+            if case.protocol_key != self.protocol_key or case.protocol_sha256 != self.protocol_sha256:
+                raise ValidationError("validation case protocol identity does not match preparation")
+            if case.scientific_job_run_id is None:
+                raise ValidationError("validation preparation cannot contain an unbound case")
         object.__setattr__(self, "cases", cases)
 
     def to_dict(self) -> dict[str, Any]:
@@ -490,6 +535,8 @@ class ValidationPreparation:
             "schema_version": self.schema_version,
             "model_run_id": self.model_run_id,
             "dataset_id": self.dataset_id,
+            "protocol_key": self.protocol_key,
+            "protocol_sha256": self.protocol_sha256,
             "model_path": str(self.model_path),
             "dataset_path": str(self.dataset_path),
             "cases": [case.to_dict() for case in self.cases],
@@ -505,6 +552,8 @@ class ValidationPreparation:
                 model_path=Path(str(value["model_path"])),
                 dataset_path=Path(str(value["dataset_path"])),
                 cases=cases,
+                protocol_key=str(value["protocol_key"]),
+                protocol_sha256=str(value["protocol_sha256"]),
                 schema_version=str(value["schema_version"]),
             )
         except KeyError as exc:

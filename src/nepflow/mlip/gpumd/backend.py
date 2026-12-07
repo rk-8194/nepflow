@@ -21,8 +21,17 @@ from ase.io import write as ase_write
 
 from nepflow.domain.units import virial_from_stress
 from nepflow.errors import MlipError
-from nepflow.io.atomic import atomic_write_bytes, atomic_write_text
+from nepflow.io.atomic import atomic_write_bytes
 from nepflow.io.hashing import sha256_file
+from nepflow.job_library import (
+    JobInputBinding,
+    JobKey,
+    JobRegistry,
+    JobRequest,
+    MaterializedJob,
+    materialize_job,
+    render_job_template,
+)
 from nepflow.mlip.simulation import (
     PredictionRuntimeMetadata,
     StaticPrediction,
@@ -38,6 +47,7 @@ class GpumdStaticInput:
     run_in_path: Path
     output_path: Path
     content: str
+    materialized_job: MaterializedJob
 
 
 def _finite_energy(atoms: Atoms) -> float:
@@ -146,25 +156,41 @@ class GpumdBackend:
         replicates: tuple[int, int, int] = (1, 1, 1),
         potential_filename: str = "nep.txt",
         output_filename: str = "out.xyz",
+        registry: JobRegistry | None = None,
     ) -> str:
         """Render a one-step GPUMD input for positive replicate factors."""
-        values = tuple(int(value) for value in replicates)
-        if len(values) != 3 or any(value < 1 for value in values):
+        values = tuple(replicates)
+        if (
+            len(values) != 3
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in values)
+            or any(value < 1 for value in values)
+        ):
             raise ValueError("GPUMD replicate factors must be three positive integers")
-        if not potential_filename or Path(potential_filename).name != potential_filename:
+        if (
+            not potential_filename
+            or Path(potential_filename).name != potential_filename
+            or "\\" in potential_filename
+        ):
             raise ValueError("GPUMD potential filename must be a local filename")
-        if not output_filename or Path(output_filename).name != output_filename:
+        if (
+            not output_filename
+            or Path(output_filename).name != output_filename
+            or "\\" in output_filename
+        ):
             raise ValueError("GPUMD output filename must be a local filename")
-        return "\n".join(
-            (
-                f"replicate {values[0]} {values[1]} {values[2]}",
-                f"potential {potential_filename}",
-                "ensemble nve",
-                "time_step 0",
-                f"dump_xyz 1 {output_filename} precision double force potential virial",
-                "run 1",
-                "",
-            )
+        active_registry = registry or JobRegistry()
+        definition = active_registry.resolve(JobKey("gpumd", "static_prediction", "v1"))
+        return render_job_template(
+            definition,
+            "run.in",
+            {
+                "replicate_x": values[0],
+                "replicate_y": values[1],
+                "replicate_z": values[2],
+                "potential_filename": potential_filename,
+                "output_filename": output_filename,
+            },
+            registry=active_registry,
         )
 
     def prepare_inputs(
@@ -198,6 +224,7 @@ class GpumdBackend:
             replicates=replicates,
             potential_filename=potential_filename,
         )
+        values = tuple(replicates)
         input_path = Path(request.input_path)
         working_directory = Path(request.working_directory)
         working_directory.mkdir(parents=True, exist_ok=True)
@@ -221,18 +248,66 @@ class GpumdBackend:
                 write_info=False,
                 write_results=False,
             )
-            atomic_write_text(working_input_path, rendered.getvalue(), encoding="utf-8")
+            rendered_bytes = rendered.getvalue().encode("utf-8")
+            if working_input_path.exists():
+                if working_input_path.is_symlink() or not working_input_path.is_file():
+                    raise MlipError(f"GPUMD model input is not a regular file: {working_input_path}")
+                if working_input_path.read_bytes() != rendered_bytes:
+                    raise MlipError(
+                        f"Existing GPUMD model input differs from the requested geometry: {working_input_path}"
+                    )
+            else:
+                atomic_write_bytes(working_input_path, rendered_bytes)
         elif not input_path.is_file():
             raise FileNotFoundError(f"GPUMD model input not found: {input_path}")
         elif input_path.resolve() != working_input_path.resolve():
-            atomic_write_bytes(working_input_path, input_path.read_bytes())
-        target_potential = working_directory / potential_filename
-        if source_potential.resolve() != target_potential.resolve():
-            atomic_write_bytes(target_potential, source_potential.read_bytes())
+            source_bytes = input_path.read_bytes()
+            if working_input_path.exists():
+                if working_input_path.is_symlink() or not working_input_path.is_file():
+                    raise MlipError(f"GPUMD model input is not a regular file: {working_input_path}")
+                if working_input_path.read_bytes() != source_bytes:
+                    raise MlipError(
+                        f"Existing GPUMD model input differs from the requested source: {working_input_path}"
+                    )
+            else:
+                atomic_write_bytes(working_input_path, source_bytes)
+
+        model_sha256 = sha256_file(working_input_path, error_type=MlipError)
+        if model_sha256 is None:
+            raise MlipError(f"Could not hash GPUMD model input: {working_input_path}")
+        key = JobKey("gpumd", "static_prediction", "v1")
+        registry = JobRegistry()
+        materialized_job = materialize_job(
+            JobRequest(
+                key=key,
+                working_directory=working_directory,
+                parameters={
+                    "replicate_x": values[0],
+                    "replicate_y": values[1],
+                    "replicate_z": values[2],
+                    "potential_filename": potential_filename,
+                    "output_filename": "out.xyz",
+                },
+                inputs=(
+                    JobInputBinding("model_xyz", working_input_path, model_sha256),
+                    JobInputBinding("nep_txt", source_potential, artifact.model.sha256),
+                ),
+                backend_identity="gpumd-executable:" + "\x1f".join(self.executable_identity),
+                model_run_id=request.model.model_run_id,
+            ),
+            registry=registry,
+        )
         run_in_path = working_directory / "run.in"
         output_path = working_directory / "out.xyz"
-        atomic_write_text(run_in_path, content, encoding="utf-8")
-        return GpumdStaticInput(working_input_path, run_in_path, output_path, content)
+        if run_in_path.read_text(encoding="utf-8") != content:
+            raise MlipError(f"Materialized GPUMD run.in differs from the requested protocol: {run_in_path}")
+        return GpumdStaticInput(
+            working_input_path,
+            run_in_path,
+            output_path,
+            content,
+            materialized_job,
+        )
 
     # A descriptive alias for callers that use backend terminology rather
     # than the DFT-style prepare_inputs spelling.

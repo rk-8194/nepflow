@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from nepflow.errors import ValidationError
+from nepflow.job_library import JobKey, JobRegistry, MaterializedJob
 from nepflow.mlip.gpumd import GpumdBackend
 from nepflow.mlip.nep.artifacts import parse_nep_cutoff_angstrom
 
@@ -120,6 +122,9 @@ def prepare_validation_cases(
     )
     potential_dir = Path(gpumd_potential_dir or default_potential_dir)
     cutoff = parse_nep_cutoff_angstrom(resolved.model_path)
+    protocol_key = JobKey("gpumd", "static_prediction", "v1")
+    protocol_registry = JobRegistry()
+    protocol_sha256 = protocol_registry.definition_hash(protocol_key)
 
     cases: list[ValidationCaseSpec] = []
     references = resolved.test_references()
@@ -137,14 +142,30 @@ def prepare_validation_cases(
             input_path=case_dir / "model.xyz",
             working_directory=case_dir,
             output_path=case_dir / "out.xyz",
+            protocol_key=protocol_key.canonical,
+            protocol_sha256=protocol_sha256,
             replicates=replicates,
             virial_requested=reference.virial_ev is not None,
         )
-        backend.prepare_inputs(
+        prepared_input = backend.prepare_inputs(
             case.static_prediction_request(resolved.model_run),
             replicates=replicates,
         )
-        cases.append(case)
+        materialized_job = getattr(prepared_input, "materialized_job", None)
+        if not isinstance(materialized_job, MaterializedJob):
+            raise ValidationError("GPUMD backend did not return a materialized scientific job")
+        if (
+            materialized_job.key != protocol_key
+            or materialized_job.definition_sha256 != protocol_sha256
+            or materialized_job.model_run_id != resolved.model_run_id
+            or materialized_job.working_directory != case_dir
+            or not any(
+                output.name == "out_xyz" and output.relative_path == "out.xyz"
+                for output in materialized_job.expected_outputs
+            )
+        ):
+            raise ValidationError("materialized GPUMD job is inconsistent with the validation case")
+        cases.append(replace(case, scientific_job_run_id=materialized_job.job_run_id))
 
     return ValidationPreparation(
         model_run_id=resolved.model_run_id,
@@ -152,6 +173,8 @@ def prepare_validation_cases(
         model_path=resolved.model_path,
         dataset_path=resolved.dataset_path,
         cases=tuple(cases),
+        protocol_key=protocol_key.canonical,
+        protocol_sha256=protocol_sha256,
     )
 
 

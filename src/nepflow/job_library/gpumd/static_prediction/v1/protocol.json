@@ -1,0 +1,23 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "static_prediction",
+  "version": "v1",
+  "kind": "template",
+  "templates": ["run.in"],
+  "resources": ["run.in"],
+  "inputs": [
+    {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true}
+  ],
+  "outputs": [
+    {"name": "out_xyz", "relative_path": "out.xyz", "required": true}
+  ],
+  "parameters": [
+    {"name": "replicate_x", "kind": "int", "required": true},
+    {"name": "replicate_y", "kind": "int", "required": true},
+    {"name": "replicate_z", "kind": "int", "required": true},
+    {"name": "potential_filename", "kind": "str", "required": true, "choices": ["nep.txt"]},
+    {"name": "output_filename", "kind": "str", "required": true, "choices": ["out.xyz"]}
+  ]
+}
