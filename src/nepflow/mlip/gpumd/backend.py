@@ -23,6 +23,7 @@ from nepflow.domain.units import virial_from_stress
 from nepflow.errors import MlipError
 from nepflow.io.atomic import atomic_write_bytes
 from nepflow.io.hashing import sha256_file
+from nepflow.io.json import canonical_json_bytes
 from nepflow.job_library import (
     JobInputBinding,
     JobKey,
@@ -191,7 +192,7 @@ class GpumdBackend:
                 "output_filename": output_filename,
             },
             registry=active_registry,
-        )
+        ).decode("utf-8")
 
     def prepare_inputs(
         self,
@@ -292,7 +293,10 @@ class GpumdBackend:
                     JobInputBinding("model_xyz", working_input_path, model_sha256),
                     JobInputBinding("nep_txt", source_potential, artifact.model.sha256),
                 ),
-                backend_identity="gpumd-executable:" + "\x1f".join(self.executable_identity),
+                backend_identity=(
+                    "gpumd-executable:"
+                    + canonical_json_bytes(list(self.executable_identity)).decode("utf-8")
+                ),
                 model_run_id=request.model.model_run_id,
             ),
             registry=registry,

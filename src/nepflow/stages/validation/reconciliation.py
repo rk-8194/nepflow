@@ -463,16 +463,26 @@ class ValidationReconciliationOrchestrator:
         for case in self._cases:
             status = statuses[case.case_id]
             if status.status in _ACTIVE:
-                reconciled.append(self._reconcile_case(case))
-            elif status.status in {"prepared", "retryable_failed"} and active_count < self.max_concurrent:
                 projected = self._reconcile_case(case)
-                if projected.status in _ACTIVE:
-                    active_count += 1
-                reconciled.append(projected)
-            elif status.status in {"completed", "failed", "cancelled", "submission_uncertain"}:
-                reconciled.append(self._project(case, status, None))
+                if projected.status not in _ACTIVE:
+                    active_count -= 1
+            elif status.status in {"prepared", "retryable_failed"}:
+                if active_count < self.max_concurrent:
+                    projected = self._reconcile_case(case)
+                    if projected.status in _ACTIVE:
+                        active_count += 1
+                else:
+                    projected = self._project(case, status, None)
+            elif status.status in {
+                "completed",
+                "failed",
+                "cancelled",
+                "submission_uncertain",
+            }:
+                projected = self._project(case, status, None)
             else:
                 raise StateError(f"Unknown scientific execution status: {status.status}")
+            reconciled.append(projected)
         result = ValidationReconciliationResult(self.validation_run_id, self._derived_status(reconciled), tuple(reconciled))
         self._save_run_status(result.status)
         return result
