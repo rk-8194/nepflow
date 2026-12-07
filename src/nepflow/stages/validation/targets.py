@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -17,7 +16,7 @@ from nepflow.io.hashing import sha256_canonical_json, sha256_file
 from nepflow.io.json import read_json_object
 from nepflow.io.paths import resolve_project_path
 from nepflow.job_library import JobKey, JobRegistry
-from nepflow.job_library.models import validate_parameter_value
+
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPropertyTarget:
@@ -28,6 +27,8 @@ class ResolvedPropertyTarget:
     structure_sha256: str
     protocol_key: JobKey
     protocol_sha256: str
+    solid_reference_path: Path | None = None
+    liquid_reference_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,9 +85,17 @@ def resolve_property_target_set(
         atoms = _read_reference_structure(structure_path, target.property_id)
         _validate_reference_structure(atoms, target)
         protocol_key = _job_key(target.protocol.key, target.property_id)
-        definition = registry.resolve(protocol_key)
-        _validate_protocol_parameters(target, definition.parameters)
         protocol_sha256 = registry.definition_hash(protocol_key)
+        solid_path: Path | None = None
+        liquid_path: Path | None = None
+        melting = target.melting_inputs
+        if melting is not None:
+            solid_path = _resolve_melting_reference(
+                root, target, melting.solid_reference_path, melting.solid_reference_sha256
+            )
+            liquid_path = _resolve_melting_reference(
+                root, target, melting.liquid_reference_path, melting.liquid_reference_sha256
+            )
         resolved.append(
             ResolvedPropertyTarget(
                 target=target,
@@ -94,6 +103,8 @@ def resolve_property_target_set(
                 structure_sha256=actual_structure_sha256,
                 protocol_key=protocol_key,
                 protocol_sha256=protocol_sha256,
+                solid_reference_path=solid_path,
+                liquid_reference_path=liquid_path,
             )
         )
 
@@ -151,7 +162,9 @@ def _read_reference_structure(path: Path, property_id: str) -> Atoms:
     return atoms
 
 
-def _validate_reference_structure(atoms: Atoms, target: PropertyTarget) -> None:
+def _validate_reference_structure(
+    atoms: Atoms, target: PropertyTarget, *, check_phase: bool = True
+) -> None:
     if len(atoms) == 0:
         raise ConfigurationError(f"Target structure is empty: {target.property_id}")
     positions = np.asarray(atoms.positions, dtype=float)
@@ -177,6 +190,8 @@ def _validate_reference_structure(atoms: Atoms, target: PropertyTarget) -> None:
         raise ConfigurationError(
             f"Target structure composition does not match {target.property_id}"
         )
+    if not check_phase:
+        return
     for field in ("phase", "prototype", "crystal_structure"):
         if field in atoms.info and str(atoms.info[field]).strip() != target.phase:
             raise ConfigurationError(
@@ -194,40 +209,17 @@ def _job_key(value: str, property_id: str) -> JobKey:
         raise ConfigurationError(f"Target protocol key is invalid for {property_id}: {value!r}") from exc
 
 
-def _validate_protocol_parameters(target: PropertyTarget, parameters: tuple[Any, ...]) -> None:
-    declared = {item.name: item for item in parameters}
-    supplied = dict(target.protocol.parameters)
-    unknown = set(supplied) - set(declared)
-    missing = {name for name, item in declared.items() if item.required and name not in supplied}
-    if unknown:
-        raise ConfigurationError(
-            f"Unknown protocol parameters for {target.property_id}: {sorted(unknown)!r}"
-        )
-    if missing:
-        raise ConfigurationError(
-            f"Missing protocol parameters for {target.property_id}: {sorted(missing)!r}"
-        )
-    for name, value in supplied.items():
-        try:
-            validate_parameter_value(value, declared[name], field=f"protocol.parameters.{name}")
-        except ConfigurationError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise ConfigurationError(
-                f"Invalid protocol parameter for {target.property_id}: {name}"
-            ) from exc
-    for name, expected in (("temperature_K", target.temperature_K), ("pressure_GPa", target.pressure_GPa)):
-        if name in supplied:
-            try:
-                compatible = float(supplied[name]) == expected
-            except (TypeError, ValueError) as exc:
-                raise ConfigurationError(
-                    f"Protocol condition parameter {name} is not numeric for {target.property_id}"
-                ) from exc
-            if not compatible:
-                raise ConfigurationError(
-                    f"Target {target.property_id} condition conflicts with protocol parameter {name}"
-                )
+def _resolve_melting_reference(
+    root: Path, target: PropertyTarget, relative_path: str, expected_sha256: str
+) -> Path:
+    path = _resolve_project_file(root, relative_path, field="melting reference")
+    if not path.is_file() or path.is_symlink():
+        raise ArtifactError(f"Melting reference is not a regular file: {path}")
+    if sha256_file(path, error_type=ArtifactError) != expected_sha256:
+        raise ArtifactError(f"Melting reference SHA-256 mismatch: {path}")
+    atoms = _read_reference_structure(path, target.property_id)
+    _validate_reference_structure(atoms, target, check_phase=False)
+    return path
 
 
 __all__ = [

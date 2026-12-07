@@ -4,7 +4,7 @@
   "protocol": "equation_of_state",
   "version": "v1",
   "kind": "template",
-  "templates": ["run.in"],
+  "templates": [],
   "resources": ["run.in"],
   "inputs": [
     {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
@@ -13,8 +13,5 @@
   "outputs": [
     {"name": "cohesive_out", "relative_path": "cohesive.out", "required": true}
   ],
-  "parameters": [
-    {"name": "scale_min", "kind": "float", "required": true},
-    {"name": "scale_max", "kind": "float", "required": true}
-  ]
+  "parameters": []
 }

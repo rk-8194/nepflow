@@ -10,7 +10,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from nepflow.domain.models import ModelRunRecord
-from nepflow.errors import ConfigurationError, MlipError
+from nepflow.errors import MlipError
 from nepflow.io.hashing import sha256_file
 from nepflow.job_library import (
     JobInputBinding,
@@ -79,45 +79,16 @@ class EquationOfStateCurve:
         object.__setattr__(self, "source_sha256", MappingProxyType(dict(sorted(hashes.items()))))
 
 
-def _validated_scales(values: Mapping[str, str | int | float | bool]) -> dict[str, float]:
-    if not isinstance(values, Mapping):
-        raise ConfigurationError("EOS scientific parameters must be a mapping")
-    if set(values) != {"scale_min", "scale_max"}:
-        raise ConfigurationError(
-            "EOS scientific parameters must contain only scale_min and scale_max"
-        )
-    result: dict[str, float] = {}
-    for name in ("scale_min", "scale_max"):
-        value = values[name]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ConfigurationError(f"{name} must be numeric")
-        result[name] = float(value)
-        if not math.isfinite(result[name]):
-            raise ConfigurationError(f"{name} must be finite")
-    minimum, maximum = result["scale_min"], result["scale_max"]
-    if minimum <= 0.0 or not minimum < 1.0 < maximum:
-        raise ConfigurationError("EOS scales must satisfy 0 < scale_min < 1 < scale_max")
-    span_millisteps = (maximum - minimum) * 1000.0
-    rounded = round(span_millisteps)
-    if not math.isclose(span_millisteps, rounded, rel_tol=0.0, abs_tol=1.0e-8):
-        raise ConfigurationError("EOS scale range must be representable on a 0.001 grid")
-    if rounded + 1 > 1001:
-        raise ConfigurationError("EOS scale grid must contain at most 1001 rows")
-    return result
-
-
 def prepare_eos_job(
     model: ModelRunRecord,
     structure_path: Path,
     structure_sha256: str,
-    scientific_parameters: Mapping[str, str | int | float | bool],
     *,
     backend: GpumdBackend,
     registry: JobRegistry,
 ) -> MaterializedJob:
     """Validate and materialize a fixed-direction GPUMD cohesive scan."""
 
-    parameters = _validated_scales(scientific_parameters)
     structure_path = Path(structure_path)
     if (
         structure_path.is_symlink()
@@ -131,12 +102,18 @@ def prepare_eos_job(
     atoms = _read_structure(structure_path, "EOS structure")
     _validate_structure(atoms, label="EOS structure")
     potential_path, potential_sha256 = _model_potential(model)
-    working_directory = _working_directory(structure_path, model, "equation_of_state_v1")
+    working_directory = _working_directory(
+        structure_path,
+        model,
+        "equation_of_state_v1",
+        structure_sha256,
+        registry.definition_hash(_KEY),
+    )
     return materialize_job(
         JobRequest(
             key=_KEY,
             working_directory=working_directory,
-            parameters=parameters,
+            parameters={},
             inputs=(
                 JobInputBinding("model_xyz", structure_path, structure_sha256),
                 JobInputBinding("nep_txt", potential_path, potential_sha256),
@@ -153,14 +130,21 @@ def parse_eos_result(
     attempt_directory: Path,
     *,
     model: ModelRunRecord,
-    scientific_parameters: Mapping[str, str | int | float | bool],
 ) -> EquationOfStateCurve:
     """Parse the exact attempt-local cohesive.out into per-atom measurements."""
 
     if job.key != _KEY or job.model_run_id != model.model_run_id:
         raise MlipError("EOS job identity does not match the requested model/protocol")
     verify_materialized_job(job)
-    parameters = _validated_scales(scientific_parameters)
+    command = (
+        (job.working_directory / "run.in")
+        .read_text(encoding="utf-8")
+        .splitlines()[1]
+        .split()
+    )
+    if command[0] != "compute_cohesive" or command[3] != "6":
+        raise MlipError("unsupported EOS command")
+    minimum, maximum = float(command[1]), float(command[2])
     structure = _read_structure(job.working_directory / "model.xyz", "materialized EOS input")
     _cell, volume = _validate_structure(structure, label="materialized EOS input")
     atom_count = len(structure)
@@ -194,7 +178,6 @@ def parse_eos_result(
         if not math.isfinite(scale) or not math.isfinite(total_energy):
             raise MlipError(f"cohesive.out line {line_number} contains a non-finite value")
         rows.append((scale, total_energy))
-    minimum, maximum = parameters["scale_min"], parameters["scale_max"]
     expected_count = int(round((maximum - minimum) * 1000.0)) + 1
     if len(rows) != expected_count:
         raise MlipError(f"cohesive.out row count must be exactly {expected_count}")

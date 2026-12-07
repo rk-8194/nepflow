@@ -1,0 +1,6 @@
+{
+  "stress_tolerance_GPa": 0.2,
+  "max_volume_change_fraction": 0.2,
+  "max_atom_displacement_A": 0.5,
+  "symmetry_tolerance": 0.001
+}

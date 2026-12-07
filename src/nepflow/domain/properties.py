@@ -104,29 +104,81 @@ def _scalar_mapping(value: object, label: str) -> Mapping[str, str | int | float
 
 @dataclass(frozen=True, slots=True)
 class PropertyProtocolSpec:
-    """Exact versioned protocol key and its scientific parameters."""
+    """Exact versioned scientific protocol key."""
 
     key: str
-    parameters: Mapping[str, str | int | float | bool]
 
     def __post_init__(self) -> None:
         key = _text(self.key, "protocol.key")
         if _PROTOCOL_KEY.fullmatch(key) is None:
             raise ValidationError("protocol.key must use engine:protocol:version syntax")
         object.__setattr__(self, "key", key)
-        object.__setattr__(
-            self, "parameters", _scalar_mapping(self.parameters, "protocol.parameters")
-        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {"key": self.key, "parameters": dict(self.parameters)}
+        return {"key": self.key}
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "PropertyProtocolSpec":
         if not isinstance(value, Mapping):
             raise ValidationError("protocol must be an object")
-        _strict_fields(value, {"key", "parameters"}, {"key", "parameters"}, "protocol")
-        return cls(key=value["key"], parameters=value["parameters"])
+        _strict_fields(value, {"key"}, {"key"}, "protocol")
+        return cls(key=value["key"])
+
+
+@dataclass(frozen=True, slots=True)
+class MeltingInputs:
+    """Material-specific reference files and physical search interval."""
+
+    solid_reference_path: str
+    solid_reference_sha256: str
+    liquid_reference_path: str
+    liquid_reference_sha256: str
+    temperature_low_K: float
+    temperature_high_K: float
+
+    def __post_init__(self) -> None:
+        for phase in ("solid", "liquid"):
+            path_field = f"{phase}_reference_path"
+            hash_field = f"{phase}_reference_sha256"
+            object.__setattr__(
+                self, path_field, _relative_structure_path(getattr(self, path_field))
+            )
+            object.__setattr__(self, hash_field, _sha256(getattr(self, hash_field), hash_field))
+        low = _finite(self.temperature_low_K, "temperature_low_K")
+        high = _finite(self.temperature_high_K, "temperature_high_K")
+        if not 0.0 < low < high:
+            raise ValidationError("melting bracket must satisfy 0 < low < high")
+        object.__setattr__(self, "temperature_low_K", low)
+        object.__setattr__(self, "temperature_high_K", high)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "solid_reference_path": self.solid_reference_path,
+            "solid_reference_sha256": self.solid_reference_sha256,
+            "liquid_reference_path": self.liquid_reference_path,
+            "liquid_reference_sha256": self.liquid_reference_sha256,
+            "temperature_low_K": self.temperature_low_K,
+            "temperature_high_K": self.temperature_high_K,
+        }
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "MeltingInputs":
+        if not isinstance(value, Mapping):
+            raise ValidationError("melting_inputs must be an object")
+        fields = {
+            "solid_reference_path", "solid_reference_sha256",
+            "liquid_reference_path", "liquid_reference_sha256",
+            "temperature_low_K", "temperature_high_K",
+        }
+        _strict_fields(value, fields, fields, "melting_inputs")
+        return cls(
+            solid_reference_path=value["solid_reference_path"],
+            solid_reference_sha256=value["solid_reference_sha256"],
+            liquid_reference_path=value["liquid_reference_path"],
+            liquid_reference_sha256=value["liquid_reference_sha256"],
+            temperature_low_K=value["temperature_low_K"],
+            temperature_high_K=value["temperature_high_K"],
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +202,7 @@ class PropertyTarget:
     gate_max_abs: float | None
     provenance: str
     protocol: PropertyProtocolSpec
+    melting_inputs: MeltingInputs | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "property_id", _text(self.property_id, "property_id"))
@@ -221,9 +274,14 @@ class PropertyTarget:
         object.__setattr__(self, "provenance", _text(self.provenance, "provenance"))
         if not isinstance(self.protocol, PropertyProtocolSpec):
             raise ValidationError("protocol must be a PropertyProtocolSpec")
+        if quantity == "melting_temperature":
+            if not isinstance(self.melting_inputs, MeltingInputs):
+                raise ValidationError("melting_temperature requires melting_inputs")
+        elif self.melting_inputs is not None:
+            raise ValidationError("melting_inputs is only valid for melting_temperature")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "property_id": self.property_id,
             "quantity": self.quantity,
             "composition": {symbol: fraction for symbol, fraction in self.composition},
@@ -242,6 +300,9 @@ class PropertyTarget:
             "provenance": self.provenance,
             "protocol": self.protocol.to_dict(),
         }
+        if self.melting_inputs is not None:
+            result["melting_inputs"] = self.melting_inputs.to_dict()
+        return result
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "PropertyTarget":
@@ -253,7 +314,9 @@ class PropertyTarget:
             "reference_unit", "tolerance", "weight", "family_id", "hard_gate",
             "gate_max_abs", "provenance", "protocol",
         }
-        _strict_fields(value, fields, fields, "target")
+        _strict_fields(value, fields, fields | {"melting_inputs"}, "target")
+        if "melting_inputs" in value and value["quantity"] != "melting_temperature":
+            raise ValidationError("melting_inputs is only valid for melting_temperature")
         composition = value["composition"]
         if not isinstance(composition, Mapping):
             raise ValidationError("target.composition must be an object")
@@ -266,6 +329,10 @@ class PropertyTarget:
             tolerance=value["tolerance"], weight=value["weight"], family_id=value["family_id"],
             hard_gate=value["hard_gate"], gate_max_abs=value["gate_max_abs"],
             provenance=value["provenance"], protocol=PropertyProtocolSpec.from_mapping(value["protocol"]),
+            melting_inputs=(
+                MeltingInputs.from_mapping(value["melting_inputs"])
+                if "melting_inputs" in value else None
+            ),
         )
 
 
@@ -415,6 +482,7 @@ class PropertyObservation:
 
 __all__ = [
     "SUPPORTED_PROPERTY_QUANTITIES",
+    "MeltingInputs",
     "PropertyObservation",
     "PropertyProtocolSpec",
     "PropertyTarget",

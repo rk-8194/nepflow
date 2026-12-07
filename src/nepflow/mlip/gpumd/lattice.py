@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from ase import Atoms
@@ -17,8 +17,8 @@ from nepflow.domain.models import ModelRunRecord
 from nepflow.domain.properties import PropertyObservation
 from nepflow.domain.units import stress_ev_per_angstrom3_to_gpa, stress_from_virial
 from nepflow.errors import ConfigurationError, MlipError
-from nepflow.io.hashing import sha256_file, sha256_text
-from nepflow.io.json import canonical_json_bytes
+from nepflow.io.hashing import sha256_canonical_json, sha256_file, sha256_text
+from nepflow.io.json import canonical_json_bytes, loads, read_json_object
 from nepflow.job_library import (
     JobInputBinding,
     JobKey,
@@ -30,23 +30,12 @@ from nepflow.job_library import (
 )
 from nepflow.mlip.gpumd.backend import GpumdBackend
 from nepflow.mlip.nep.artifacts import parse_nep_cutoff_angstrom
-from nepflow.stages.validation.preparation import cell_perpendicular_heights_angstrom
-from nepflow.stages.validation.targets import ResolvedPropertyTarget
+
+if TYPE_CHECKING:
+    from nepflow.stages.validation.targets import ResolvedPropertyTarget
 
 
 _KEY = JobKey("gpumd", "equilibrium_lattice", "v1")
-_PARAMETER_NAMES = (
-    "force_tolerance",
-    "max_steps",
-    "hydrostatic_strain",
-    "repeat_x",
-    "repeat_y",
-    "repeat_z",
-    "stress_tolerance_GPa",
-    "max_volume_change_fraction",
-    "max_atom_displacement_A",
-    "symmetry_tolerance",
-)
 _LATTICE_QUANTITIES = {"lattice_a": 0, "lattice_b": 1, "lattice_c": 2}
 _SHA256_LENGTH = 64
 
@@ -167,53 +156,28 @@ def _validate_composition(atoms: Atoms, target: ResolvedPropertyTarget) -> None:
         )
 
 
-def _validated_parameters(
-    values: Mapping[str, str | int | float | bool],
-) -> dict[str, str | int | float | bool]:
-    if not isinstance(values, Mapping):
-        raise ConfigurationError("lattice scientific parameters must be a mapping")
-    metadata_phase = values.get("phase")
-    if metadata_phase is not None and (
-        not isinstance(metadata_phase, str) or not metadata_phase.strip()
-    ):
-        raise ConfigurationError("phase metadata must be a nonblank string")
-    protocol_values = dict(values)
-    protocol_values.pop("phase", None)
-    unknown = set(protocol_values) - set(_PARAMETER_NAMES)
-    missing = set(_PARAMETER_NAMES) - set(protocol_values)
-    if unknown:
-        raise ConfigurationError(f"unknown lattice scientific parameters: {sorted(unknown)!r}")
-    if missing:
-        raise ConfigurationError(f"missing lattice scientific parameters: {sorted(missing)!r}")
-    result: dict[str, str | int | float | bool] = {}
-    for name in _PARAMETER_NAMES:
-        value = protocol_values[name]
-        if name in {"max_steps", "repeat_x", "repeat_y", "repeat_z", "hydrostatic_strain"}:
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise ConfigurationError(f"{name} must be an integer")
-            result[name] = int(value)
-        else:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ConfigurationError(f"{name} must be numeric")
-            result[name] = float(value)
-    if float(result["force_tolerance"]) <= 0.0:
-        raise ConfigurationError("force_tolerance must be positive")
-    if int(result["max_steps"]) <= 0:
-        raise ConfigurationError("max_steps must be positive")
-    if int(result["hydrostatic_strain"]) not in (0, 1):
-        raise ConfigurationError("hydrostatic_strain must be 0 or 1")
-    if any(int(result[name]) <= 0 for name in ("repeat_x", "repeat_y", "repeat_z")):
-        raise ConfigurationError("lattice repeats must be positive")
-    for name in ("stress_tolerance_GPa", "max_atom_displacement_A", "symmetry_tolerance"):
-        if not math.isfinite(float(result[name])) or float(result[name]) <= 0.0:
-            raise ConfigurationError(f"{name} must be finite and positive")
-    fraction = float(result["max_volume_change_fraction"])
-    if not math.isfinite(fraction) or not 0.0 < fraction < 1.0:
-        raise ConfigurationError("max_volume_change_fraction must be finite and in (0, 1)")
-    return result
+def _reference_metadata(atoms: Atoms) -> tuple[str, tuple[int, int, int]]:
+    """Read authored conventional-cell metadata, not numerical job controls."""
+
+    phase = atoms.info.get("phase")
+    if not isinstance(phase, str) or not phase.strip():
+        raise ConfigurationError("lattice structure requires phase metadata")
+    repeats: list[int] = []
+    for name in ("repeat_x", "repeat_y", "repeat_z"):
+        value = atoms.info.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, np.integer))
+            or int(value) < 1
+        ):
+            raise ConfigurationError(f"lattice structure requires positive integer {name}")
+        repeats.append(int(value))
+    return phase.strip(), (repeats[0], repeats[1], repeats[2])
 
 
 def _validate_cutoff(cell: np.ndarray, potential_path: Path) -> None:
+    from nepflow.stages.validation.preparation import cell_perpendicular_heights_angstrom
+
     try:
         cutoff = parse_nep_cutoff_angstrom(potential_path)
         heights = cell_perpendicular_heights_angstrom(cell)
@@ -227,28 +191,38 @@ def _validate_cutoff(cell: np.ndarray, potential_path: Path) -> None:
         )
 
 
-def _working_directory(structure_path: Path, model: ModelRunRecord, protocol: str) -> Path:
-    return structure_path.parent / ".nepflow" / model.model_run_id / protocol
+def _working_directory(
+    structure_path: Path,
+    model: ModelRunRecord,
+    protocol: str,
+    structure_sha256: str,
+    definition_sha256: str,
+) -> Path:
+    identity = sha256_canonical_json(
+        {"structure_sha256": structure_sha256, "definition_sha256": definition_sha256}
+    )
+    return structure_path.parent / ".nepflow" / model.model_run_id / protocol / identity
 
 
 def prepare_relaxation_job(
     model: ModelRunRecord,
     structure_path: Path,
     structure_sha256: str,
-    scientific_parameters: Mapping[str, str | int | float | bool],
     *,
     backend: GpumdBackend,
     registry: JobRegistry,
 ) -> MaterializedJob:
     """Validate and materialize the canonical equilibrium-lattice job."""
 
-    parameters = _validated_parameters(scientific_parameters)
     structure_path = _require_regular_file(Path(structure_path), "lattice structure")
     actual_structure_sha256 = sha256_file(structure_path, error_type=MlipError)
     if actual_structure_sha256 != structure_sha256:
         raise MlipError("lattice structure SHA-256 does not match the supplied identity")
     atoms = _read_structure(structure_path, "lattice structure")
     cell, _volume = _validate_structure(atoms, label="lattice structure")
+    phase, repeats = _reference_metadata(atoms)
+    settings = loads(registry.resource_bytes(_KEY, "analysis.json").decode("utf-8"))
+    _validate_cubic_cell(cell, float(settings["symmetry_tolerance"]), phase, repeats)
     potential_path, potential_sha256 = _model_potential(model)
     _validate_cutoff(cell, potential_path)
     key = _KEY
@@ -256,12 +230,18 @@ def prepare_relaxation_job(
         raise ConfigurationError(
             "equilibrium lattice protocol registry returned the wrong definition"
         )
-    working_directory = _working_directory(structure_path, model, "equilibrium_lattice_v1")
+    working_directory = _working_directory(
+        structure_path,
+        model,
+        "equilibrium_lattice_v1",
+        structure_sha256,
+        registry.definition_hash(key),
+    )
     return materialize_job(
         JobRequest(
             key=key,
             working_directory=working_directory,
-            parameters=parameters,
+            parameters={},
             inputs=(
                 JobInputBinding("model_xyz", structure_path, structure_sha256),
                 JobInputBinding("nep_txt", potential_path, potential_sha256),
@@ -383,9 +363,12 @@ def _minimum_image_displacement(initial: Atoms, final: Atoms) -> float:
     return maximum
 
 
-def _validate_cubic_cell(cell: np.ndarray, tolerance: float, phase: str) -> None:
+def _validate_cubic_cell(
+    cell: np.ndarray, tolerance: float, phase: str, repeats: tuple[int, int, int]
+) -> None:
     if phase not in {"bcc", "fcc"}:
         return
+    cell = cell / np.asarray(repeats, dtype=float)[:, None]
     lengths = np.linalg.norm(cell, axis=1)
     if np.max(lengths) <= 0.0 or (np.max(lengths) - np.min(lengths)) / np.mean(lengths) > tolerance:
         raise MlipError(f"relaxed {phase} cell is not cubic within symmetry_tolerance")
@@ -400,14 +383,21 @@ def _parse_relaxation(
     attempt_directory: Path,
     *,
     model: ModelRunRecord,
-    scientific_parameters: Mapping[str, str | int | float | bool],
-) -> tuple[LatticeMeasurement, Atoms, dict[str, str | int | float | bool]]:
+    expected_phase: str | None = None,
+) -> tuple[LatticeMeasurement, tuple[int, int, int]]:
     if job.key != _KEY or job.model_run_id != model.model_run_id:
         raise MlipError("lattice job identity does not match the requested model/protocol")
     verify_materialized_job(job)
-    parameters = _validated_parameters(scientific_parameters)
+    settings = read_json_object(
+        job.working_directory / "analysis.json", error_type=MlipError
+    )
+    minimize = (job.working_directory / "run.in").read_text(encoding="utf-8").splitlines()[1]
+    force_tolerance = float(minimize.split()[2])
     initial = _read_structure(job.working_directory / "model.xyz", "materialized lattice input")
-    initial_cell, initial_volume = _validate_structure(initial, label="materialized lattice input")
+    _initial_cell, initial_volume = _validate_structure(initial, label="materialized lattice input")
+    phase, repeats = _reference_metadata(initial)
+    if expected_phase is not None and phase != expected_phase:
+        raise MlipError("lattice target phase differs from materialized structure")
     attempt_directory = _require_attempt_directory(Path(attempt_directory))
     relaxed_path = attempt_directory / "relaxed.xyz"
     relaxed = _last_frame(relaxed_path)
@@ -424,20 +414,17 @@ def _parse_relaxation(
     max_force = float(np.max(np.abs(forces)))
     stress_gpa = _virial_or_stress(relaxed, relaxed_volume)
     max_stress = float(np.max(np.abs(stress_gpa)))
-    if max_force > float(parameters["force_tolerance"]):
+    if max_force > force_tolerance:
         raise MlipError("GPUMD lattice relaxation did not meet force_tolerance")
-    if max_stress > float(parameters["stress_tolerance_GPa"]):
+    if max_stress > float(settings["stress_tolerance_GPa"]):
         raise MlipError("GPUMD lattice relaxation did not meet stress_tolerance_GPa")
     relative_volume_change = abs(relaxed_volume - initial_volume) / initial_volume
-    if relative_volume_change > float(parameters["max_volume_change_fraction"]):
+    if relative_volume_change > float(settings["max_volume_change_fraction"]):
         raise MlipError("GPUMD lattice relaxation exceeded max_volume_change_fraction")
     max_displacement = _minimum_image_displacement(initial, relaxed)
-    if max_displacement > float(parameters["max_atom_displacement_A"]):
+    if max_displacement > float(settings["max_atom_displacement_A"]):
         raise MlipError("GPUMD lattice relaxation exceeded max_atom_displacement_A")
-    phase = scientific_parameters.get("phase")
-    if phase is not None:
-        _validate_cubic_cell(relaxed_cell, float(parameters["symmetry_tolerance"]), str(phase))
-    repeats = tuple(int(parameters[name]) for name in ("repeat_x", "repeat_y", "repeat_z"))
+    _validate_cubic_cell(relaxed_cell, float(settings["symmetry_tolerance"]), phase, repeats)
     conventional_lengths = tuple(
         float(np.linalg.norm(relaxed_cell[index])) / repeats[index] for index in range(3)
     )
@@ -456,7 +443,7 @@ def _parse_relaxation(
         final_structure_sha256=final_structure_sha256,
         output_sha256=output_sha256,
     )
-    return measurement, relaxed, parameters
+    return measurement, repeats
 
 
 def parse_relaxation_result(
@@ -464,13 +451,10 @@ def parse_relaxation_result(
     attempt_directory: Path,
     *,
     model: ModelRunRecord,
-    scientific_parameters: Mapping[str, str | int | float | bool],
 ) -> LatticeMeasurement:
     """Parse only the specified completed attempt's relaxed structure."""
 
-    measurement, _relaxed, _parameters = _parse_relaxation(
-        job, attempt_directory, model=model, scientific_parameters=scientific_parameters
-    )
+    measurement, _repeats = _parse_relaxation(job, attempt_directory, model=model)
     return measurement
 
 
@@ -490,27 +474,15 @@ def prepare_lattice_job(
     if target.target.quantity not in _LATTICE_QUANTITIES:
         raise ConfigurationError("equilibrium lattice target quantity is not a lattice axis")
     atoms = _read_structure(target.structure_path, "lattice target structure")
-    cell, _volume = _validate_structure(atoms, label="lattice target structure")
+    _validate_structure(atoms, label="lattice target structure")
     _validate_composition(atoms, target)
-    parameters = dict(target.target.protocol.parameters)
-    try:
-        normalized = _validated_parameters(parameters)
-        _validate_cubic_cell(
-            cell,
-            float(normalized["symmetry_tolerance"]),
-            target.target.phase,
-        )
-        if target.target.phase in {"bcc", "fcc"} and int(normalized["hydrostatic_strain"]) != 1:
-            raise ConfigurationError(
-                "bcc/fcc lattice relaxation requires hydrostatic_strain=1"
-            )
-    except (ConfigurationError, MlipError) as exc:
-        raise ConfigurationError("lattice target authored phase/cell is invalid") from exc
+    phase, _repeats = _reference_metadata(atoms)
+    if phase != target.target.phase:
+        raise ConfigurationError("lattice target phase differs from reference structure")
     return prepare_relaxation_job(
         model,
         target.structure_path,
         target.structure_sha256,
-        parameters,
         backend=backend,
         registry=registry,
     )
@@ -533,10 +505,8 @@ def parse_lattice_result(
         raise MlipError("equilibrium lattice target quantity is not a lattice axis")
     if job.input_sha256.get("model_xyz") != target.structure_sha256:
         raise MlipError("lattice target structure hash differs from the materialized job")
-    parameters = dict(target.target.protocol.parameters)
-    parameters["phase"] = target.target.phase
-    measurement, _relaxed, normalized = _parse_relaxation(
-        job, attempt_directory, model=model, scientific_parameters=parameters
+    measurement, repeats = _parse_relaxation(
+        job, attempt_directory, model=model, expected_phase=target.target.phase
     )
     axis = _LATTICE_QUANTITIES[target.target.quantity]
     observation = PropertyObservation(
@@ -551,11 +521,9 @@ def parse_lattice_result(
         conditions={
             "temperature_K": 0.0,
             "pressure_GPa": 0.0,
-            "repeat_x": int(normalized["repeat_x"]),
-            "repeat_y": int(normalized["repeat_y"]),
-            "repeat_z": int(normalized["repeat_z"]),
-            "force_tolerance": float(normalized["force_tolerance"]),
-            "stress_tolerance_GPa": float(normalized["stress_tolerance_GPa"]),
+            "repeat_x": repeats[0],
+            "repeat_y": repeats[1],
+            "repeat_z": repeats[2],
             "max_force_ev_per_angstrom": measurement.max_force_ev_per_angstrom,
             "max_abs_stress_GPa": measurement.max_abs_stress_GPa,
         },

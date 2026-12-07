@@ -32,7 +32,8 @@ include = ["nepflow*"]
 
 [tool.setuptools.package-data]
 "nepflow.job_library" = [
-    "*/*/*/protocol.json",
+    "*/*/*/*.json",
+    "*/*/*/**/*.json",
     "*/*/*/*.in",
     "*/*/*/**/*.in",
     "*/*/*/*.txt",

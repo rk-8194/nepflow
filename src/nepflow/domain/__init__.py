@@ -45,6 +45,7 @@ from .models import (
 )
 from .properties import (
     SUPPORTED_PROPERTY_QUANTITIES,
+    MeltingInputs,
     PropertyObservation,
     PropertyProtocolSpec,
     PropertyTarget,
@@ -106,6 +107,7 @@ __all__ = [
     "ValidationRunIdentity",
     "ValidationRunRecord",
     "SUPPORTED_PROPERTY_QUANTITIES",
+    "MeltingInputs",
     "PropertyObservation",
     "PropertyProtocolSpec",
     "PropertyTarget",
