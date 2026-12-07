@@ -1,0 +1,6 @@
+potential nep.txt
+minimize fire ${force_tolerance} ${max_steps} 1 ${hydrostatic_strain}
+ensemble nve
+time_step 0
+dump_xyz 1 relaxed.xyz precision double force potential virial
+run 1

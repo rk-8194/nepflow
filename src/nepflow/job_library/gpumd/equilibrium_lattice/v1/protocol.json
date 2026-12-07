@@ -1,0 +1,28 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "equilibrium_lattice",
+  "version": "v1",
+  "kind": "template",
+  "templates": ["run.in"],
+  "resources": ["run.in"],
+  "inputs": [
+    {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true}
+  ],
+  "outputs": [
+    {"name": "relaxed_xyz", "relative_path": "relaxed.xyz", "required": true}
+  ],
+  "parameters": [
+    {"name": "force_tolerance", "kind": "float", "required": true},
+    {"name": "max_steps", "kind": "int", "required": true},
+    {"name": "hydrostatic_strain", "kind": "int", "required": true, "choices": [0, 1]},
+    {"name": "repeat_x", "kind": "int", "required": true},
+    {"name": "repeat_y", "kind": "int", "required": true},
+    {"name": "repeat_z", "kind": "int", "required": true},
+    {"name": "stress_tolerance_GPa", "kind": "float", "required": true},
+    {"name": "max_volume_change_fraction", "kind": "float", "required": true},
+    {"name": "max_atom_displacement_A", "kind": "float", "required": true},
+    {"name": "symmetry_tolerance", "kind": "float", "required": true}
+  ]
+}
