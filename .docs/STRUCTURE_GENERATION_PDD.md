@@ -394,6 +394,14 @@ For example:
 
 The effective atom count, dimensions, aspect ratio, and composition error must be recorded.
 
+### 9.5 Reuse of project seeds in physical-property Validation
+
+Existing single-element project seeds shall be reusable by Validation without requiring separately supplied validation structures. Retain unambiguous element, phase/prototype, seed identity, cell and source provenance. Resolve only element/phase pairs explicitly listed in the project's physical target CSV (Training PDD §36). Multiple phases of the same element may coexist; their existence does not imply validation work. Reject a missing or ambiguous matching seed rather than substituting a phase or arbitrary external structure.
+
+Use existing geometry-aware supercell construction and conventional-cell mapping to generate model-compatible validation structures from selected seeds, respecting cutoff and protocol constraints. Keep seeds immutable; record generated hashes, exact composition, replication and transformation provenance automatically. Model-dependent relaxation and preparation of solid/liquid/coexistence configurations belong to the Validation scientific workflow, not mutation of training seeds. No additional user-authored structures or hashes.
+
+The pure-element physical-property restriction does not restrict Generation: compounds, alloys, mixed-species seeds and competing phases remain valid for dataset construction and held-out DFT validation.
+
 ---
 
 ## 10. Configurational Diversity
