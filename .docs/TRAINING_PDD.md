@@ -240,22 +240,7 @@ The specification shall define:
 
 ### 5.5 Material-property targets
 
-The dataset may define manually entered or externally sourced target properties such as:
-
-- lattice constants;
-- cohesive energies;
-- elastic constants;
-- bulk modulus;
-- shear modulus;
-- formation enthalpies;
-- phase energy differences;
-- vacancy formation energies;
-- interstitial formation energies;
-- surface energies;
-- defect binding energies;
-- other user-defined properties.
-
-Each target must include provenance and units.
+Physical-property validation is opt-in and restricted to pure elements. The user supplies only reference values in a four-column CSV as specified in §36. Existing single-element project seeds provide the starting structures. Units, protocols, numerical settings, scoring policy, structure preparation and hashes are resolved internally. Held-out DFT validation remains independent and retains its full chemical-system scope.
 
 ### 5.6 HPC configuration
 
@@ -628,7 +613,7 @@ campaign(dataset_id, target_set_id, objective_id, search_space_id)
 
 The optimisation barrier is batch-synchronous; jobs within a batch are asynchronous. Terminal execution failures, cancellations and pruning are recorded and count toward the declared budget; they never supply fictitious property vectors. A measured value outside a hard acceptance limit is a valid observation with a failed scientific gate, not a failed Slurm job; exceeding the scoring tolerance alone does not fail a hard gate. Observation eligibility (verified, comparable evidence) is distinct from promotion eligibility (mandatory gates passed).
 
-Implementation ownership: [#213](https://github.com/rk-8194/nepflow/issues/213) defines the engine-neutral library, [#214](https://github.com/rk-8194/nepflow/issues/214) the tracked executor, [#215](https://github.com/rk-8194/nepflow/issues/215) reusable GPUMD validation, and [#221](https://github.com/rk-8194/nepflow/issues/221) the workflow handoff. These are target contracts, not claims that the code already implements them.
+Implementation ownership: [#213](https://github.com/rk-8194/nepflow/issues/213) defines the engine-neutral library, [#214](https://github.com/rk-8194/nepflow/issues/214) the tracked executor, [#215](https://github.com/rk-8194/nepflow/issues/215) reusable GPUMD validation, and #216–#220 the initial physical validation suite. Issues #221–#226 were closed as not planned; their campaign requirements remain future design, not implementation commitments. §§36–38 supersede the original user-authored JSON input.
 
 Multiple campaigns may be run against the same immutable dataset.
 
@@ -1124,92 +1109,62 @@ Overfitting diagnostics should influence model ranking but remain visible separa
 
 ## 36. Material-Property Reference Library
 
-Each dataset may own a set of manually inserted or externally sourced material-property targets.
+### 36.1 User-facing contract
 
-A property reference shall include:
+The sole required physical-property input is a project-owned CSV (conventional filename `validation_targets.csv`) referenced by validation configuration. Each data row contains exactly four fields: `element,phase,property,value`. Example headerless file:
 
-- property_id;
-- property type;
-- composition/phase;
-- target structure definition;
-- numerical target;
-- units;
-- optional reference uncertainty, distinct from an error tolerance;
-- required finite positive absolute scoring tolerance in the declared property unit;
-- explicit finite nonnegative target importance weight within its declared property family;
-- explicit property family identifier and dataset-owned family importance weight (one per family);
-- explicit hard-gate flag and independent maximum permissible absolute error for a hard gate (null for a soft-only target);
-- source/citation or user-entered provenance;
-- calculation protocol required to reproduce it.
+```csv
+W,bcc,C11,531
+W,bcc,C12,192
+W,bcc,C44,163
+W,bcc,Tm,3695
+Ti,hcp,C11,176
+Ti,hcp,C33,190
+```
 
-The immutable target set owns the family assignment, family weights, scoring tolerances, target weights and hard-gate limits. These are scientific policy, not NEP training loss weights, uncertainty estimates or optimiser hyperparameters. No universal material-specific defaults are permitted. Changes to any of these fields create a new target-set identity and campaign definition; an active campaign cannot silently adopt them. Previously measured evidence may only be reused under an explicit compatibility check of model, reference conditions, units, protocol and source hashes, followed by a new identity-bound comparison/scoring record.
+These values illustrate syntax, not prescribed reference data. Use canonical property identifiers (e.g. C11, not 11); units and reference conditions are defined internally. Require finite numerical values and unique (element, phase, property) keys. Reject invalid elements, duplicates, unsupported property/phase combinations and missing or ambiguous matching seeds before submission. No target file means no physical-property jobs; held-out DFT validation is unaffected. A single row or any partial property set is valid.
 
-### 36.1 Example properties
+Physical-property campaigns are **pure-element only**. Do not accept alloy compositions, binary/ternary/higher-order systems, compounds or mixed-species seeds as physical targets. This does not restrict Generation, the chemistry of a trained potential, held-out DFT energy/force/virial validation or Simulation.
 
-The framework shall support, at minimum conceptually:
+### 36.2 Seed selection and sparse execution
 
-- lattice constants;
-- c/a ratios;
-- cohesive energies;
-- formation enthalpies;
-- elastic constants;
-- bulk modulus;
-- shear modulus;
-- phase energy differences;
-- defect formation energies.
+Resolve only explicitly requested (element, phase) groups against existing single-element project seeds with matching declared prototype identity, e.g. bcc, fcc, hcp. The seeds are the authoritative geometry source. Never infer the phase from the element, hardcode elemental ground-state structures, silently fetch an external replacement or require a separately authored validation structure. Multiple matches must be resolved by an unambiguous existing project seed identity/selection policy; otherwise fail explicitly.
 
-Future properties may include:
+Unlisted element/phase pairs must not trigger validation jobs merely because seeds exist. Unlisted properties are not required measurements, scored targets or gate failures. No complete lattice or elastic target family is required. Run necessary internal prerequisites even if their properties are unlisted, e.g. equilibrium relaxation before C11. A native job may emit a full tensor or cell; retain these as evidence, not additional targets.
 
-- surface energies;
-- stacking-fault energies;
-- thermal expansion;
-- melting properties;
-- phonon-derived quantities;
-- diffusion barriers.
+### 36.3 Internal resolved records
+
+Resolve the CSV into typed immutable internal records containing property identity, pure-element composition, phase, selected seed identity/hash, registered property definition/version, canonical unit, reference conditions, supplied reference value, CSV provenance, scientific protocol identity/hash and effective scoring policy. Generate required structures and hashes automatically. The user does not author expanded JSON records, structure files, SHA-256 digests, backend keys, simulation parameters, tolerances, family weights or hard limits.
+
+Versioned internal property definitions and validation policy provide complete defaults for supported targets, including finite positive absolute scoring tolerances, family assignment, nonnegative target/family weights and optional independent hard limits. Document the numerical policy and any separately supported optional overrides; no mandatory second configuration file. Do not invent material-specific reference values. Preserve §§39–43 scoring and gate semantics. The reference value is not a simulation control.
+
+Bind the canonical resolved targets, seed identities, protocol definitions and effective policy to target_set_id and campaign identity. Bind candidate-dependent structures and hashes to scientific job/validation identities. Never reuse model-dependent preparation across different candidates. Changes create new appropriate identities; reuse evidence only after explicit compatibility verification.
+
+### 36.4 Supported properties
+
+Initial scope: lattice parameters a, b, c (as applicable, Å); phase-appropriate elastic stiffnesses Cij (GPa); melting temperature Tm (K). The internal registry determines admissible phase/property combinations, units, fixed conditions and protocols. Extend cubic-only stiffness support to supported noncubic phases (§51). Future pure-element properties may include cohesive energy, elastic moduli, defect formation energies, surface energy, thermal expansion and phonon-derived quantities once their protocols are verified. Compound formation enthalpy and alloy-specific properties are outside this target contract. Do not expose unsupported identifiers as implemented.
 
 ---
 
 ## 37. Property Calculation Protocols
 
-A property target is meaningful only with a defined calculation protocol.
+The user specifies what to reproduce, not how to measure it. Resolve the requested property to a versioned internal scientific protocol. Fixed job files and numerical settings are literal library resources copied and hashed unchanged. A scientific driver may calculate concrete commands when its algorithm requires dynamic conditions. No user target-driven substitution into fixed job files.
 
-For each property, the dataset shall define how a candidate potential should be evaluated.
+### 37.1 Lattice and equilibrium preparation
 
-Examples:
-
-### 37.1 Lattice constant
-
-Protocol may specify:
-
-- phase/prototype;
-- initial cell;
-- relaxation method;
-- pressure target;
-- convergence tolerance;
-- property extraction rule.
+Use existing geometry-aware generation and replication helpers to construct conventional cells and suitable supercells from the selected project seed, preserving phase, pure composition, cell mapping and provenance. Choose dimensions compatible with the candidate cutoff and scientific protocol. The seed provides initial geometry, not the reference value. Relax with the candidate at registered conditions, including independently relaxing necessary noncubic lattice dimensions; hydrostatic-only relaxation is insufficient for general noncubic parameters. Do not require a lattice reference to prepare a cell or perform elasticity.
 
 ### 37.2 Elastic constants
 
-Protocol may specify:
+Reuse the same candidate's verified relaxed equilibrium structure. One native full tensor calculation supplies requested components for the element/phase group. Apply the phase-appropriate symmetry and canonical Voigt convention. No cubic averaging for noncubic phases and no unlisted stiffness targets.
 
-- equilibrium structure;
-- strain modes;
-- strain amplitudes;
-- relaxation constraints;
-- fitting method;
-- reported tensor convention.
+### 37.3 Melting temperature
 
-### 37.3 Formation enthalpy
+Automatically prepare and equilibrate solid and liquid reference configurations and a two-phase coexistence structure using the selected pure-element seed and candidate potential. The versioned melting procedure owns physical search interval determination, phase calibration, simulation controls and bounded trial search. The user supplies only Tm, never solid/liquid snapshots, a coexistence cell, structure hashes or bracket. Establish a genuine bracket from observed growth, not the reference value. Fail or return undetermined if preparation or bracketing cannot be established. Retain model-specific generated inputs, hashes, seeds and trial evidence; use the existing tracked executor, not a separate scheduler.
 
-Protocol shall specify:
+### 37.4 Other properties
 
-- compound phase;
-- elemental reference phases;
-- normalisation basis;
-- pressure/temperature assumptions;
-- energy convention.
-
-Property comparison must not rely only on a target number with an undefined evaluation procedure.
+Add pure-element property identifiers only with a verified internal protocol, canonical units and reference conditions. Compound and alloy calculations belong to separate scientific workflows.
 
 ---
 
@@ -1223,9 +1178,9 @@ These may use:
 - ASE with the candidate potential;
 - another backend-specific evaluation engine.
 
-Property evaluation jobs shall use the engine-neutral `job_library` and tracked shared scientific-job executor under the existing `Scheduler`/`SlurmScheduler` and `StateStore` contracts. Fixed scientific-input templates and versioned checkpoint-capable Python drivers share the same execution lifecycle; backend adapters own commands and scientific output interpretation. No library definition or driver may implement its own scheduler or submit untracked child Slurm jobs. The same library job may later be requested by Simulation, which calculates unknown quantities rather than comparing known targets.
+Property evaluation jobs shall use the engine-neutral `job_library` and tracked shared scientific-job executor under the existing `Scheduler`/`SlurmScheduler` and `StateStore` contracts. Literal fixed scientific-input files and versioned checkpoint-capable Python drivers share the same execution lifecycle; backend adapters own commands and scientific output interpretation. No library definition or driver may implement its own scheduler or submit untracked child Slurm jobs. The same library job may later be requested by Simulation, which calculates unknown quantities rather than comparing known targets.
 
-Jobs may run concurrently across candidate models and properties. The measured property vector `p_i` contains actual engine-derived quantities (e.g. a0, C11, C12, C44, Tm) with units, phase/composition, conditions, protocol identity/version and provenance. Surrogate predictions are not measured results. Missing or failed calculations remain explicit failures, not fabricated values.
+Jobs may run concurrently across candidate models and requested properties. Schedule only listed element/phase groups and properties plus necessary prerequisites, sharing compatible jobs within a candidate. The measured property vector `p_i` contains actual engine-derived quantities (e.g. a0, C11, C12, C44, Tm) with units, phase/composition, conditions, protocol identity/version and provenance. Surrogate predictions are not measured results. Missing or failed calculations remain explicit failures, not fabricated values.
 
 ---
 
@@ -1241,7 +1196,7 @@ Each target j has an observed value p_j, reference p_ref,j and a finite positive
 
 Preserve the signed residual for response analysis. The dimensionless squared residual is the ranking penalty before weighting. A tolerance is an application-specific accuracy scale, not automatically a hard acceptance limit. Reference/measurement uncertainties shall be recorded separately and handled by a declared acceptance policy, never silently substituted for tau_j.
 
-M1 uses absolute tolerances in canonical units. A user may choose a tolerance based on a percentage of a nonzero reference by explicitly converting it to that unit (e.g. 0.5% of 3.2 Å = 0.016 Å); the stored value is absolute. Do not use relative error for near-zero or sign-changing quantities, or silently guess the scale. Alternative normalisation policies in future must be explicitly versioned and validated.
+M1 uses absolute tolerances in canonical units. Resolve the tolerance automatically from versioned internal policy. A percentage-based policy for a nonzero reference must explicitly convert to the canonical unit (e.g. 0.5% of 3.2 Å = 0.016 Å); store the resolved absolute value, not an extra CSV column. Do not use relative error for near-zero or sign-changing quantities, or silently guess the scale. Alternative normalisation policies in future must be explicitly versioned and validated.
 
 ---
 
@@ -1249,17 +1204,17 @@ M1 uses absolute tolerances in canonical units. A user may choose a tolerance ba
 
 A mandatory numeric target has an independent maximum permissible absolute error g_j (finite, positive, in the same unit, and >= tau_j in M1). Its gate passes iff abs(e_j) <= g_j, including the boundary. A soft-only target has no mandatory numeric limit (g_j=null). A weight of zero never disables a mandatory gate. Keep the tolerance flag and gate outcome separate; exceeding the scoring tolerance but remaining within the hard limit is a valid, eligible measurement if all other gates pass.
 
-Examples of additional hard gates, when supported by an explicit validated protocol, include correct sign of formation enthalpy, correct phase ordering or physical stability. Hard gates cannot be compensated by any other property's accuracy, aggregate score, performance or a surrogate prediction. Missing, invalid or indeterminate required evidence cannot pass. Scientific gate failure is a measured result, not an execution failure.
+Examples of additional hard gates, when supported by an explicit validated protocol, include correct phase ordering or physical stability within supported pure-element protocols. Hard gates cannot be compensated by any other property's accuracy, aggregate score, performance or a surrogate prediction. Missing, invalid or indeterminate required evidence cannot pass. Scientific gate failure is a measured result, not an execution failure.
 
 ---
 
 ## 41. Soft Property Objectives and Family Weights
 
-All configured targets, including mandatory ones, may contribute to ranking via an explicit nonnegative importance weight w_j; hard-gate eligibility is independent of ranking. The dataset owner chooses the tolerance to represent the desired property-specific accuracy and the weight to represent scientific importance for the intended application. They are independent of the training loss coefficients lambda_E/F/V and the hard limit g_j.
+All configured targets, including mandatory ones, may contribute to ranking via an explicit nonnegative importance weight w_j; hard-gate eligibility is independent of ranking. The versioned internal policy defines the tolerance and weight for property-specific accuracy and scientific importance; neither is required in the CSV. They are independent of the training loss coefficients lambda_E/F/V and the hard limit g_j.
 
-Targets belong to explicitly named property families (e.g. lattice, elasticity, mixing thermodynamics). Each family f has a finite nonnegative importance weight W_f. A positive-weight family must have at least one positive-weight target. Reject missing/unknown family identifiers, orphan family weights, nonfinite/negative weights or ambiguous policy. Zero-weight families and zero-weight targets do not contribute to the scalar objective but still require their configured measurements and hard gates. A campaign must have at least one active scientific objective (physical or held-out DFT).
+Targets belong to explicitly named property families (e.g. lattice, elasticity, melting). Each family f has a finite nonnegative importance weight W_f. A positive-weight family must have at least one positive-weight target. Reject missing/unknown family identifiers, orphan family weights, nonfinite/negative weights or ambiguous policy. Zero-weight families and zero-weight targets do not contribute to the scalar objective but still require their configured measurements and hard gates. A campaign must have at least one active scientific objective (physical or held-out DFT).
 
-Family weighting prevents the number of sampled compositions, temperatures or tensor components from silently deciding the relative importance of properties.
+Family weighting prevents the number of requested phases or tensor components from silently deciding the relative importance of properties. Unrequested quantities never enter the denominator.
 
 ---
 
@@ -1295,7 +1250,7 @@ A future version may preserve multiple measured candidates with different streng
 
 ## 43. Example and acceptance invariants
 
-For illustrative equal-weight single-target lattice and elasticity families, a 10% lattice-parameter error with a 0.5% scoring tolerance gives r²=400; a 10% elastic-constant error with a 10% scoring tolerance gives r²=1. Their relative penalty is 400:1. With equal family weights the physical loss is (400+1)/2=200.5. If the lattice hard limit is 1%, that candidate is ineligible irrespective of its total score. These percentages are illustrative, not universally approved defaults; the M1 target file stores corresponding absolute values.
+For illustrative equal-weight single-target lattice and elasticity families, a 10% lattice-parameter error with a 0.5% scoring tolerance gives r²=400; a 10% elastic-constant error with a 10% scoring tolerance gives r²=1. Their relative penalty is 400:1. With equal family weights the physical loss is (400+1)/2=200.5. If the lattice hard limit is 1%, that candidate is ineligible irrespective of its total score. These percentages are illustrative, not universally approved defaults; the internally resolved policy stores corresponding absolute values.
 
 Within any family, adding identically distributed comparison points with the same average weighted squared residual must not increase that family's influence. Doubling all within-family weights or all active family weights leaves the normalised physical loss unchanged. Changing relative importance changes ranking but never independent gate outcomes. A measured candidate beyond tau but within g remains eligible if all other mandatory gates pass. A complete gate-failed candidate retains a finite measured score for learning; a partial/invalid suite has no comparable score. The campaign selects the best actually measured eligible vector, not a predicted global optimum.
 
@@ -1437,67 +1392,21 @@ These are screening tests, not replacements for the remaining required candidate
 
 ## 50. Formation-Enthalpy Evaluation
 
-Formation enthalpy deserves explicit treatment because it couples multiple reference phases.
-
-The property definition shall record:
-
-- target compound composition;
-- compound structure;
-- elemental or phase reference states;
-- normalisation per atom or per formula unit;
-- pressure reference;
-- energy minimisation/relaxation protocol.
-
-The training stage must calculate the same mathematical quantity for every candidate potential.
-
-Reference-state inconsistency must not contaminate model comparison.
+Compound formation enthalpy and alloy mixing enthalpy are outside physical-property campaign targets. Separate future scientific workflows may evaluate them using defined elemental/phase reference states, normalization, thermodynamic conditions and relaxation protocols. Multicomponent held-out DFT validation remains supported.
 
 ---
 
 ## 51. Elastic-Constant Evaluation
 
-Elastic constants are sensitive to:
+The CSV specifies only the requested elastic constants for a pure-element seed phase. Equilibrium preparation, strain convention, amplitudes, relaxation and native tensor interpretation belong to the internal protocol. Reuse the candidate's relaxed structure and one full tensor per compatible element/phase group. No explicit lattice target is required.
 
-- equilibrium lattice parameter;
-- strain convention;
-- strain amplitude;
-- relaxation policy;
-- fitting range.
-
-Therefore, an elastic-property target shall define:
-
-- reference phase;
-- equilibrium preparation;
-- strain tensor definitions;
-- amplitudes;
-- energy/stress fitting method;
-- expected crystal symmetry;
-- target constants and tolerances.
-
-For cubic materials this may include:
-
-- C11;
-- C12;
-- C44.
-
-The framework must also support lower-symmetry tensors in the future.
+Cubic symmetry (bcc/fcc) has independent C11, C12, C44. Hexagonal symmetry (hcp) has independent C11, C12, C13, C33, C44; C66 is related to (C11 − C12)/2. Support phase-appropriate independent components, canonical Voigt ordering and appropriate symmetry/geometry checks. Extend other symmetries only with verified protocols. Preserve the raw tensor and compare only requested components. A partial target set is valid.
 
 ---
 
 ## 52. Lattice-Constant Evaluation
 
-A lattice target shall define:
-
-- target phase;
-- cell/prototype;
-- relaxation conditions;
-- pressure/stress target;
-- convergence criterion;
-- expected lattice quantities.
-
-Multiple lattice parameters may be defined for non-cubic systems.
-
-A model should not be rewarded for matching a lattice constant if it only does so under a calculation protocol inconsistent with the reference.
+Generate a model-compatible simulation cell internally from the matching project seed and relax using registered conditions. The user supplies only requested lattice quantities and reference values. Noncubic phases require appropriate independent cell relaxation. Retain all geometry for downstream jobs but score only requested axes; no complete lattice target set is required.
 
 ---
 
@@ -2001,7 +1910,7 @@ Backend-specific losses are supplementary and should not be the sole comparison 
 
 Training fits one candidate; Validation evaluates its verified artifact against known DFT labels and physical-property references. Candidate Validation starts asynchronously as Training finishes, and the dataset-owned campaign updates its optimiser only at the batch-wide terminal barrier. Required property tests should be meaningful, reproducible and comparatively affordable.
 
-Standalone Validation may subsequently evaluate an explicit model ID against a declared independent reference suite (broader properties, long MD, thermal or stability tests) without automatically restarting the campaign. Only fully validated eligible models can be promoted. Simulation is a separate later stage applying an accepted model to unknown scientific quantities; it may reuse the same engine-neutral library jobs and tracked executor without changing their scientific protocols.
+Standalone Validation may subsequently evaluate an explicit model ID against the same pure-element CSV and held-out DFT reference contract without restarting the campaign. Broader alloy properties and unreferenced long MD, thermal or stability simulations belong to Simulation. Only fully validated eligible models can be promoted. Simulation is a separate later stage applying an accepted model to unknown scientific quantities; it may reuse the same engine-neutral library jobs and tracked executor without changing their scientific protocols.
 
 ---
 
@@ -2086,6 +1995,9 @@ The training stage shall not:
 - merge incompatible DFT calculations into one dataset;
 - optimise solely for training loss by default;
 - silently change property targets;
+- require user-authored validation structures, hashes or numerical job settings;
+- evaluate unlisted seed phases or require unlisted property targets;
+- accept multielement physical-property targets;
 - promote a model because it is merely the most recently trained;
 - discard failed hyperparameter trials from memory;
 - rerun identical trials unnecessarily;
