@@ -184,13 +184,29 @@ The project configuration is stored in the project `config/` directory. Edit it 
 - structure generation settings
 - VASP, NEP, GPUMD, and SLURM options
 
-Physical-property targets are opt-in and must reference a project-owned,
-versioned target file. For example, a project may add this pointer to its
-`[validate]` section after providing its own scientifically sourced file:
+Physical-property targets are opt-in. Add a project-owned, headerless CSV with
+`element,phase,property,value` rows and point to it from `[validate]`:
 
 ```ini
-# target_set_path = config/validation/properties.json
+[validate]
+target_set_path = validation_targets.csv
 ```
+
+For example:
+
+```csv
+W,bcc,C11,531
+W,bcc,C12,192
+W,bcc,C44,163
+```
+
+The supported interim properties are `a`, `b`, `c` in Angstrom and `C11`,
+`C12`, `C44` in GPa. Targets use automatic 0 K, 0 GPa static protocols,
+initial soft scoring scales of 0.015 Å and 25 GPa, equal target and
+family weights, and only matching project seeds. A missing CSV keeps static
+validation only; partial target sets are valid, but alloy targets are not.
+The current scope is BCC/FCC pure elements. HCP and melting-temperature (Tm)
+targets require later scientific protocols and are not working features yet.
 
 ## Notes
 

@@ -423,6 +423,10 @@ enabled=true
 # Explicit model_run_id to validate; generated after NEP training completes.
 model_run_id=
 
+[validate]
+# Optional headerless CSV of pure-element cubic property targets.
+# target_set_path = validation_targets.csv
+
 [slurm]
 enabled=false
 

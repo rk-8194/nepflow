@@ -402,6 +402,7 @@ def _parse_relaxation(
     relaxed_path = attempt_directory / "relaxed.xyz"
     relaxed = _last_frame(relaxed_path)
     relaxed_cell, relaxed_volume = _validate_structure(relaxed, label="relaxed structure")
+    _validate_cutoff(relaxed_cell, job.working_directory / "nep.txt")
     if (
         len(relaxed) != len(initial)
         or relaxed.get_chemical_symbols() != initial.get_chemical_symbols()

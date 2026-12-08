@@ -1,130 +1,196 @@
-"""Strict loading and project-scoped resolution of property targets."""
+"""Strict CSV target resolution and project-scoped validation preparation."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-
-import numpy as np
-from ase import Atoms
-from ase.io import read as ase_read
+from typing import Any
 
 from nepflow.config.models import ValidationConfig
-from nepflow.domain.properties import PropertyTarget, PropertyTargetSet
-from nepflow.errors import ArtifactError, ConfigurationError, ValidationError
+from nepflow.domain.properties import PropertyProtocolSpec, PropertyTarget, PropertyTargetSet
+from nepflow.errors import ArtifactError, ConfigurationError
 from nepflow.io.hashing import sha256_canonical_json, sha256_file
-from nepflow.io.json import read_json_object
+from nepflow.io.json import loads
 from nepflow.io.paths import resolve_project_path
 from nepflow.job_library import JobKey, JobRegistry
+from nepflow.mlip.nep.artifacts import NepArtifactError, parse_nep_types
+from nepflow.state.store import StateStore
+
+from .property_definitions import (
+    PROPERTY_POLICY_VERSION,
+    resolve_family_weights,
+    resolve_property_definition,
+)
+from .resolution import ResolvedModelDataset
+from .seed_preparation import SEED_PREPARATION_VERSION, prepare_cubic_seed
+from .seeds import select_validation_seeds
+from .target_csv import load_target_rows
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPropertyTarget:
-    """One target with verified project structure and protocol resources."""
+    """One generated target with verified protocol and seed provenance."""
 
     target: PropertyTarget
     structure_path: Path
     structure_sha256: str
     protocol_key: JobKey
     protocol_sha256: str
+    seed_structure_id: str
+    seed_artifact_sha256: str
+    seed_frame_index: int
     solid_reference_path: Path | None = None
     liquid_reference_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPropertyTargetSet:
-    """Immutable target set resolved to verified source artifacts."""
+    """Immutable target set resolved to generated, verified source artifacts."""
 
     target_set: PropertyTargetSet
     targets: tuple[ResolvedPropertyTarget, ...]
     target_set_id: str
-
-
-def load_property_target_set(path: Path) -> PropertyTargetSet:
-    """Load the one supported target-set schema with no silent defaults."""
-
-    try:
-        payload = read_json_object(path, error_type=ArtifactError)
-        return PropertyTargetSet.from_mapping(payload)
-    except ValidationError as exc:
-        raise ConfigurationError(f"Invalid property target set: {path}") from exc
+    source_path: Path | None = None
+    source_sha256: str | None = None
+    policy_version: str = PROPERTY_POLICY_VERSION
+    preparation_version: str = SEED_PREPARATION_VERSION
 
 
 def resolve_property_target_set(
     project_root: Path,
     config: ValidationConfig,
     registry: JobRegistry,
+    *,
+    project_name: str,
+    structures_path: Path,
+    state_store: StateStore,
+    model: ResolvedModelDataset,
 ) -> ResolvedPropertyTargetSet | None:
-    """Resolve every configured target before any property worker is submitted."""
+    """Resolve all requested CSV targets before any validation worker is prepared."""
 
     if config.target_set_path is None:
         return None
     if not config.enabled:
         raise ConfigurationError("property targets require validation to be enabled")
-    root = Path(project_root).resolve(strict=False)
-    target_set_path = _resolve_project_file(
-        root,
-        config.target_set_path,
-        field="validate.target_set_path",
-    )
-    target_set = load_property_target_set(target_set_path)
-    resolved: list[ResolvedPropertyTarget] = []
-    for target in target_set.targets:
-        structure_path = _resolve_project_file(
-            root,
-            target.structure_path,
-            field=f"target {target.property_id} structure_path",
-        )
-        if not structure_path.is_file() or structure_path.is_symlink():
-            raise ArtifactError(f"Target structure is not a regular file: {structure_path}")
-        actual_structure_sha256 = sha256_file(structure_path, error_type=ArtifactError)
-        if actual_structure_sha256 != target.structure_sha256:
-            raise ArtifactError(
-                f"Target structure SHA-256 does not match {target.property_id}: {structure_path}"
-            )
-        atoms = _read_reference_structure(structure_path, target.property_id)
-        _validate_reference_structure(atoms, target)
-        protocol_key = _job_key(target.protocol.key, target.property_id)
-        protocol_sha256 = registry.definition_hash(protocol_key)
-        solid_path: Path | None = None
-        liquid_path: Path | None = None
-        melting = target.melting_inputs
-        if melting is not None:
-            solid_path = _resolve_melting_reference(
-                root, target, melting.solid_reference_path, melting.solid_reference_sha256
-            )
-            liquid_path = _resolve_melting_reference(
-                root, target, melting.liquid_reference_path, melting.liquid_reference_sha256
-            )
-        resolved.append(
-            ResolvedPropertyTarget(
-                target=target,
-                structure_path=structure_path,
-                structure_sha256=actual_structure_sha256,
-                protocol_key=protocol_key,
-                protocol_sha256=protocol_sha256,
-                solid_reference_path=solid_path,
-                liquid_reference_path=liquid_path,
-            )
+    root = Path(project_root).resolve()
+    csv_path = _resolve_project_file(root, config.target_set_path, field="validate.target_set_path")
+    if csv_path.suffix.lower() != ".csv":
+        raise ConfigurationError("validation target_set_path must point to a four-column CSV")
+    if not csv_path.is_file() or csv_path.is_symlink():
+        raise ArtifactError(f"validation target CSV is not a regular file: {csv_path}")
+    csv_sha256 = sha256_file(csv_path, error_type=ArtifactError)
+    if csv_sha256 is None:
+        raise ArtifactError(f"could not hash validation target CSV: {csv_path}")
+    rows = load_target_rows(csv_path)
+    if sha256_file(csv_path, error_type=ArtifactError) != csv_sha256:
+        raise ArtifactError("validation target CSV changed while it was being resolved")
+    definitions = {row.property_id: resolve_property_definition(row) for row in rows}
+
+    try:
+        supported_species = set(parse_nep_types(model.model_path))
+    except (OSError, NepArtifactError) as exc:
+        raise ConfigurationError(
+            f"could not read supported species from verified NEP model: {model.model_path}"
+        ) from exc
+    unsupported = sorted({row.element for row in rows} - supported_species)
+    if unsupported:
+        raise ConfigurationError(
+            "validation target CSV requests elements not supported by the verified NEP model: "
+            + ", ".join(unsupported)
         )
 
-    ordered = tuple(sorted(resolved, key=lambda item: item.target.property_id))
+    seeds = select_validation_seeds(root, project_name, structures_path, state_store, rows)
+    relaxation_key = JobKey("gpumd", "equilibrium_lattice", "v1")
+    relaxation_hash = registry.definition_hash(relaxation_key)
+    settings = loads(registry.resource_bytes(relaxation_key, "analysis.json").decode("utf-8"))
+    try:
+        symmetry_tolerance = float(settings["symmetry_tolerance"])
+        max_volume_change_fraction = float(settings["max_volume_change_fraction"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ConfigurationError("equilibrium lattice analysis settings are incomplete") from exc
+    prepared = {
+        key: prepare_cubic_seed(
+            root,
+            model,
+            seed,
+            relaxation_protocol_sha256=relaxation_hash,
+            symmetry_tolerance=symmetry_tolerance,
+            max_volume_change_fraction=max_volume_change_fraction,
+        )
+        for key, seed in sorted(seeds.items())
+    }
+
+    resolved: list[ResolvedPropertyTarget] = []
+    canonical_targets: list[dict[str, Any]] = []
+    definition_values = tuple(definitions[row.property_id] for row in rows)
+    family_weights = resolve_family_weights(definition_values)
+    for row in rows:
+        definition = definitions[row.property_id]
+        geometry = prepared[(row.element, row.phase)]
+        protocol_hash = registry.definition_hash(definition.protocol_key)
+        target = PropertyTarget(
+            property_id=row.property_id,
+            quantity=definition.quantity,
+            composition=((row.element, 1.0),),
+            phase=row.phase,
+            structure_path=geometry.path.relative_to(root).as_posix(),
+            structure_sha256=geometry.sha256,
+            temperature_K=definition.temperature_K,
+            pressure_GPa=definition.pressure_GPa,
+            reference_value=row.value,
+            reference_unit=definition.unit,
+            tolerance=definition.tolerance,
+            weight=definition.weight,
+            family_id=definition.family_id,
+            hard_gate=definition.hard_gate,
+            gate_max_abs=definition.gate_max_abs,
+            provenance=f"user CSV: {csv_path.relative_to(root).as_posix()} ({row.property_id})",
+            protocol=PropertyProtocolSpec(definition.protocol_key.canonical),
+        )
+        resolved_target = ResolvedPropertyTarget(
+            target=target,
+            structure_path=geometry.path,
+            structure_sha256=geometry.sha256,
+            protocol_key=definition.protocol_key,
+            protocol_sha256=protocol_hash,
+            seed_structure_id=geometry.seed.structure_id,
+            seed_artifact_sha256=geometry.seed.artifact_sha256,
+            seed_frame_index=geometry.seed.frame_index,
+        )
+        resolved.append(resolved_target)
+        canonical_target = target.to_dict()
+        del canonical_target["structure_path"]
+        del canonical_target["structure_sha256"]
+        canonical_target["provenance"] = {"source_kind": "user_csv", "row_id": row.property_id}
+        canonical_targets.append(
+            {
+                "target": canonical_target,
+                "seed_structure_id": geometry.seed.structure_id,
+                "seed_artifact_sha256": geometry.seed.artifact_sha256,
+                "protocol_sha256": protocol_hash,
+            }
+        )
+
+    target_set = PropertyTargetSet(
+        targets=tuple(item.target for item in resolved), family_weights=family_weights
+    )
     target_set_id = "property_targets_" + sha256_canonical_json(
         {
-            "schema_version": target_set.schema_version,
-            "family_weights": dict(target_set.family_weights),
-            "targets": [
-                {
-                    "target": item.target.to_dict(),
-                    "structure_sha256": item.structure_sha256,
-                    "protocol_key": item.protocol_key.canonical,
-                    "protocol_sha256": item.protocol_sha256,
-                }
-                for item in ordered
-            ],
+            "schema_version": "nepflow.pure_element_target_set.v1",
+            "policy_version": PROPERTY_POLICY_VERSION,
+            "preparation_version": SEED_PREPARATION_VERSION,
+            "relaxation_protocol_sha256": relaxation_hash,
+            "family_weights": family_weights,
+            "targets": canonical_targets,
         }
     )
-    return ResolvedPropertyTargetSet(target_set, ordered, target_set_id)
+    return ResolvedPropertyTargetSet(
+        target_set,
+        tuple(sorted(resolved, key=lambda item: item.target.property_id)),
+        target_set_id,
+        source_path=Path(csv_path.relative_to(root).as_posix()),
+        source_sha256=csv_sha256,
+    )
 
 
 def _resolve_project_file(root: Path, value: str | Path, *, field: str) -> Path:
@@ -152,79 +218,4 @@ def _reject_symlink_components(root: Path, value: str | Path, field: str) -> Non
             raise ArtifactError(f"{field} contains a symlink: {current}")
 
 
-def _read_reference_structure(path: Path, property_id: str) -> Atoms:
-    try:
-        atoms = ase_read(str(path), index=0, format="extxyz")
-    except Exception as exc:
-        raise ArtifactError(f"Could not parse target structure {property_id}: {path}") from exc
-    if not isinstance(atoms, Atoms):
-        raise ArtifactError(f"Target structure is not one ASE structure: {path}")
-    return atoms
-
-
-def _validate_reference_structure(
-    atoms: Atoms, target: PropertyTarget, *, check_phase: bool = True
-) -> None:
-    if len(atoms) == 0:
-        raise ConfigurationError(f"Target structure is empty: {target.property_id}")
-    positions = np.asarray(atoms.positions, dtype=float)
-    cell = np.asarray(atoms.cell.array, dtype=float)
-    if positions.shape != (len(atoms), 3) or not np.isfinite(positions).all():
-        raise ConfigurationError(f"Target structure positions are invalid: {target.property_id}")
-    if cell.shape != (3, 3) or not np.isfinite(cell).all() or abs(float(np.linalg.det(cell))) <= 0.0:
-        raise ConfigurationError(f"Target structure cell is invalid: {target.property_id}")
-    if not all(bool(axis) for axis in atoms.pbc):
-        raise ConfigurationError(
-            f"Target structure must be periodic along all axes: {target.property_id}"
-        )
-    counts: dict[str, int] = {}
-    for symbol in atoms.get_chemical_symbols():
-        counts[symbol] = counts.get(symbol, 0) + 1
-    total = float(len(atoms))
-    actual = {symbol: count / total for symbol, count in counts.items()}
-    expected = dict(target.composition)
-    if set(actual) != set(expected) or any(
-        abs(actual.get(symbol, 0.0) - fraction) > 1.0e-8
-        for symbol, fraction in expected.items()
-    ):
-        raise ConfigurationError(
-            f"Target structure composition does not match {target.property_id}"
-        )
-    if not check_phase:
-        return
-    for field in ("phase", "prototype", "crystal_structure"):
-        if field in atoms.info and str(atoms.info[field]).strip() != target.phase:
-            raise ConfigurationError(
-                f"Target structure {field} metadata does not match {target.property_id}"
-            )
-
-
-def _job_key(value: str, property_id: str) -> JobKey:
-    parts = value.split(":")
-    if len(parts) != 3:
-        raise ConfigurationError(f"Target protocol key is invalid for {property_id}: {value!r}")
-    try:
-        return JobKey(parts[0], parts[1], parts[2])
-    except (ConfigurationError, TypeError, ValueError) as exc:
-        raise ConfigurationError(f"Target protocol key is invalid for {property_id}: {value!r}") from exc
-
-
-def _resolve_melting_reference(
-    root: Path, target: PropertyTarget, relative_path: str, expected_sha256: str
-) -> Path:
-    path = _resolve_project_file(root, relative_path, field="melting reference")
-    if not path.is_file() or path.is_symlink():
-        raise ArtifactError(f"Melting reference is not a regular file: {path}")
-    if sha256_file(path, error_type=ArtifactError) != expected_sha256:
-        raise ArtifactError(f"Melting reference SHA-256 mismatch: {path}")
-    atoms = _read_reference_structure(path, target.property_id)
-    _validate_reference_structure(atoms, target, check_phase=False)
-    return path
-
-
-__all__ = [
-    "ResolvedPropertyTarget",
-    "ResolvedPropertyTargetSet",
-    "load_property_target_set",
-    "resolve_property_target_set",
-]
+__all__ = ["ResolvedPropertyTarget", "ResolvedPropertyTargetSet", "resolve_property_target_set"]

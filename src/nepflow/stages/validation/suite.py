@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -94,9 +94,10 @@ class ValidationSuiteResult:
     property_records: tuple[PropertyEvaluationRecord, ...]
     execution_status: Literal["running", "completed", "failed"]
     scientific_passed: bool | None
+    property_metadata: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "validation_run_id": self.validation_run_id,
             "model_run_id": self.model_run_id,
             "dataset_id": self.dataset_id,
@@ -108,6 +109,12 @@ class ValidationSuiteResult:
             "execution_status": self.execution_status,
             "scientific_passed": self.scientific_passed,
         }
+        if self.property_metadata:
+            payload["property_metadata"] = {
+                property_id: dict(metadata)
+                for property_id, metadata in sorted(self.property_metadata.items())
+            }
+        return payload
 
 
 class ValidationSuiteCoordinator:
@@ -180,6 +187,13 @@ class ValidationSuiteCoordinator:
             "target_set_id": None if self.target_set is None else self.target_set.target_set_id,
             "static_case_ids": [case.case_id for case in self.static_preparation.cases],
         }
+        if self.target_set is not None:
+            payload.update(
+                {
+                    "property_policy_version": self.target_set.policy_version,
+                    "property_source": self._target_set_metadata(),
+                }
+            )
         existing = self._events("validation_suite")
         if existing:
             if existing[0].get("payload") != payload:
@@ -214,8 +228,49 @@ class ValidationSuiteCoordinator:
                     "protocol_key": target.protocol_key.canonical,
                     "protocol_sha256": target.protocol_sha256,
                     "target": target.target.to_dict(),
+                    "seed_structure_id": target.seed_structure_id,
+                    "seed_artifact_sha256": target.seed_artifact_sha256,
+                    "seed_frame_index": target.seed_frame_index,
+                    "csv_provenance": target.target.provenance,
+                    "csv_sha256": (
+                        None if self.target_set is None else self.target_set.source_sha256
+                    ),
+                    "policy_version": (
+                        None if self.target_set is None else self.target_set.policy_version
+                    ),
                 },
             )
+
+    def _target_set_metadata(self) -> dict[str, Any] | None:
+        if self.target_set is None:
+            return None
+        return {
+            "source_path": (
+                None if self.target_set.source_path is None else str(self.target_set.source_path)
+            ),
+            "source_sha256": self.target_set.source_sha256,
+            "policy_version": self.target_set.policy_version,
+            "preparation_version": self.target_set.preparation_version,
+        }
+
+    def _property_metadata(self) -> dict[str, Mapping[str, Any]]:
+        if self.target_set is None:
+            return {}
+        return {
+            target.target.property_id: {
+                "element": target.target.composition[0][0],
+                "phase": target.target.phase,
+                "reference_value": target.target.reference_value,
+                "unit": target.target.reference_unit,
+                "effective_policy_version": self.target_set.policy_version,
+                "seed_structure_id": target.seed_structure_id,
+                "seed_artifact_sha256": target.seed_artifact_sha256,
+                "seed_frame_index": target.seed_frame_index,
+                "csv_provenance": target.target.provenance,
+                "csv_sha256": self.target_set.source_sha256,
+            }
+            for target in self.target_set.targets
+        }
 
     def _targets(self) -> tuple[ResolvedPropertyTarget, ...]:
         return () if self.target_set is None else self.target_set.targets
@@ -417,6 +472,7 @@ class ValidationSuiteCoordinator:
         if not callable(recorder):
             return
         residual = record.residual
+        provenance = self._property_metadata().get(record.property_id, {})
         recorder(
             self.validation_run_id,
             f"property:{record.property_id}",
@@ -437,6 +493,7 @@ class ValidationSuiteCoordinator:
                     "hard_gate": target.target.hard_gate,
                     "family_id": target.target.family_id,
                     "weight": target.target.weight,
+                    **dict(provenance),
                 }
                 if residual is None
                 else {
@@ -452,6 +509,7 @@ class ValidationSuiteCoordinator:
                     "weight": residual.weight,
                     "scientific_job_run_id": record.scientific_job_run_id,
                     "attempt_id": record.attempt_id,
+                    **dict(provenance),
                 }
             ),
         )
@@ -548,6 +606,7 @@ class ValidationSuiteCoordinator:
             tuple(sorted(records, key=lambda item: item.property_id)),
             execution_status,
             scientific_passed,
+            self._property_metadata(),
         )
         self.state_store.upsert_validation_run(
             ValidationRunRecord(

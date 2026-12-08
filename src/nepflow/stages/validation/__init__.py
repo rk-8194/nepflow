@@ -39,6 +39,12 @@ from .reconciliation import (
     ValidationReconciliationResult,
 )
 from .resolution import ResolvedModelDataset, resolve_model_dataset
+from .seed_preparation import (
+    SEED_PREPARATION_VERSION,
+    PreparedSeed,
+    conventional_cubic_seed,
+    prepare_cubic_seed,
+)
 from .seeds import SelectedSeed, select_validation_seeds
 from .stage import ValidationStage, ValidationStageResult
 from .suite import PropertyEvaluationRecord, ValidationSuiteCoordinator, ValidationSuiteResult
@@ -46,7 +52,6 @@ from .target_csv import TargetRow, load_target_rows
 from .targets import (
     ResolvedPropertyTarget,
     ResolvedPropertyTargetSet,
-    load_property_target_set,
     resolve_property_target_set,
 )
 
@@ -82,10 +87,13 @@ __all__ = [
     "load_target_rows",
     "SelectedSeed",
     "select_validation_seeds",
+    "PreparedSeed",
+    "SEED_PREPARATION_VERSION",
+    "conventional_cubic_seed",
+    "prepare_cubic_seed",
     "resolve_model_dataset",
     "ResolvedPropertyTarget",
     "ResolvedPropertyTargetSet",
-    "load_property_target_set",
     "resolve_property_target_set",
     "PreparedPropertyJob",
     "PropertyEvaluator",

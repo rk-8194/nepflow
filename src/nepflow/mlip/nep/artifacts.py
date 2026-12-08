@@ -40,6 +40,23 @@ def parse_nep_cutoff_angstrom(nep_path: Path) -> float:
     raise NepArtifactError(f"Could not find a positive NEP cutoff in {nep_path}")
 
 
+def parse_nep_types(nep_path: Path) -> tuple[str, ...]:
+    """Read the element types declared by an authoritative NEP artifact."""
+
+    for line in Path(nep_path).read_text(encoding="utf-8").splitlines():
+        values = line.split("#", 1)[0].split()
+        if values and values[0].lower() == "type" and len(values) >= 3:
+            try:
+                count = int(values[1])
+            except ValueError as exc:
+                raise NepArtifactError(f"Invalid NEP type declaration in {nep_path}") from exc
+            elements = tuple(values[2:])
+            if count != len(elements) or len(set(elements)) != count:
+                raise NepArtifactError(f"Invalid NEP type declaration in {nep_path}")
+            return elements
+    raise NepArtifactError(f"Could not find NEP element types in {nep_path}")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -557,6 +574,7 @@ __all__ = [
     "MODEL_RUN_MANIFEST_SCHEMA",
     "NepArtifactError",
     "parse_nep_cutoff_angstrom",
+    "parse_nep_types",
     "compute_model_run_id",
     "create_model_run_manifest",
     "find_model_run_manifest",

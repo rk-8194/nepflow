@@ -201,19 +201,31 @@ class ValidationStage:
             dataset_id=dataset_id,
             state_store=state_store,
         )
+        config = None if active is None else active.config
+        registry = JobRegistry()
+        target_set = None
+        if config is not None and getattr(config, "validation", None) is not None:
+            validation_config = config.validation
+            if validation_config.target_set_path is not None:
+                if active is None:
+                    raise StateError(
+                        "physical validation targets require an active project context"
+                    )
+                target_set = resolve_property_target_set(
+                    project_dir,
+                    validation_config,
+                    registry,
+                    project_name=active.project_name,
+                    structures_path=config.paths.structures_path,
+                    state_store=state_store,
+                    model=resolved,
+                )
         preparation = prepare_validation_cases(
             project_dir,
             model_run_id,
             dataset_id=resolved.dataset_id,
             state_store=state_store,
             backend=backend,
-        )
-        config = None if active is None else active.config
-        registry = JobRegistry()
-        target_set = (
-            None
-            if config is None or getattr(config, "validation", None) is None
-            else resolve_property_target_set(project_dir, config.validation, registry)
         )
         raw_command = getattr(backend, "command", ("gpumd",))
         command = (
@@ -239,6 +251,16 @@ class ValidationStage:
                 "static_case_ids": [case.case_id for case in preparation.cases],
                 "backend_command": list(command),
                 "protocol_hashes": dict(sorted(protocol_hashes.items())),
+                "property_inputs": []
+                if target_set is None
+                else [
+                    {
+                        "property_id": item.target.property_id,
+                        "seed_structure_id": item.seed_structure_id,
+                        "generated_sha256": item.structure_sha256,
+                    }
+                    for item in target_set.targets
+                ],
             },
         )
         if self.orchestrator is not None:
