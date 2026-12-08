@@ -631,7 +631,7 @@ The current _parse_outcar fallback can fall back to the selected ASE structure w
 
 ### Current capability
 
-The historical source review below described single-run training. On the reviewed `dev` branch for Campaign M1, `TrainingCampaign` supports controlled candidates and a persistent launcher, but `TrainingStage.run()` advances globally from `TRAIN_NEP` to `VALIDATE` once training is terminal and `ValidationStage._identities()` requires one explicit model ID. This global handoff is a current implementation gap to be corrected in [#221](https://github.com/rk-8194/nepflow/issues/221), not the desired campaign semantics.
+The historical source review below described single-run training. On the reviewed `dev` branch for Campaign M1, `TrainingCampaign` supports controlled candidates and a persistent launcher, but `TrainingStage.run()` advances globally from `TRAIN_NEP` to `VALIDATE` once training is terminal and `ValidationStage._identities()` requires one explicit model ID. This global handoff was identified as an implementation gap, not the desired campaign semantics. The former #221–#226 implementation sequence was closed as not planned; the target architecture remains design intent.
 
 ### Required near-term behaviour
 
@@ -652,7 +652,7 @@ All model parameters exposed in project configuration must either be applied to 
 
 ### Optimisation objective
 
-The campaign optimiser shall fit an inspectable mapping `f(x) → p` with uncertainty from verified eligible observations: effective scientific hyperparameter descriptors and seeds `x` (not atomic descriptors or resource-only settings) to measured physical-property vectors `p` with units, conditions, phase/composition and protocol identity. Acquisition balances predicted residual reduction, exploration and batch diversity. Predictions never substitute for measurements; measured gate failures remain valid observations while execution failures are recorded, count toward budget and supply no fictitious vectors. The dataset-owned immutable target set defines an independent absolute scoring tolerance, within-family importance weight, property family and separate mandatory maximum permissible absolute error for each target, plus explicit family weights. Use tolerance-normalised squared residuals, a weighted mean within each family and a weighted mean across families; combine with the separate configured held-out DFT metric terms according to Training PDD §§36, 39–43. Measured scoring and surrogate acquisition use one shared objective/gate evaluator. Hard limits are independent of score and weights; exceeding a scoring tolerance alone does not fail a hard gate. Policy changes require new target-set/campaign identities.
+The campaign optimiser shall fit an inspectable mapping `f(x) → p` with uncertainty from verified eligible observations: effective scientific hyperparameter descriptors and seeds `x` (not atomic descriptors or resource-only settings) to measured physical-property vectors `p` with units, conditions, phase/composition and protocol identity. Acquisition balances predicted residual reduction, exploration and batch diversity. Predictions never substitute for measurements; measured gate failures remain valid observations while execution failures are recorded, count toward budget and supply no fictitious vectors. The dataset-owned immutable target set is resolved internally from a four-column pure-element CSV, matching project seeds and versioned property definitions and policy. The effective policy defines an independent absolute scoring tolerance, within-family importance weight, property family and optional separate mandatory maximum permissible absolute error for each target, plus family weights; none is a required user input. Use tolerance-normalised squared residuals, a weighted mean within each family and a weighted mean across families; combine with the separate configured held-out DFT metric terms according to Training PDD §§36, 39–43. Measured scoring and surrogate acquisition use one shared objective/gate evaluator. Hard limits are independent of score and weights; exceeding a scoring tolerance alone does not fail a hard gate. Policy changes require new target-set/campaign identities.
 
 The controller should be able to launch multiple candidate runs that vary selected hyperparameters, for example:
 
@@ -719,17 +719,13 @@ At minimum, report:
 
 ### Physical validation suites
 
-The validation framework should be extensible to suites such as:
+The user-facing physical-property input is a project CSV with four fields per row: `element,phase,property,value` (e.g. `W,bcc,C11,531` and `Ti,hcp,C33,190`). Only pure-element targets are permitted. Units, reference conditions, protocols, numerical settings and default scoring policy are resolved internally. No manually prepared validation structures, user-computed hashes or mandatory secondary configuration.
 
-- equation-of-state curves;
-- elastic constants;
-- defect energetics;
-- phase energy differences;
-- thermal stability;
-- NVT/NPT/NPH MD stability;
-- melting/two-phase simulations;
-- diffusion;
-- other GPUMD workflows relevant to the target application.
+Use existing project single-element seeds matching the requested element and crystal prototype as the authoritative starting geometry. Run only explicitly requested element/phase groups and properties plus necessary internal prerequisites. A partial target set is valid: equilibrium relaxation is required for elasticity even without a lattice target; a full native tensor supplies only the listed scalar targets. Unrequested phases and quantities must not become required measurements, score contributions or gate failures. Generate model-compatible supercells automatically and, for melting, prepare and equilibrate solid/liquid reference states and coexistence cells. Preserve provenance and reject missing/ambiguous seeds, unsupported combinations or indeterminate results.
+
+Initial scope: lattice parameters, phase-appropriate elastic stiffnesses and melting temperature. Extend to other pure-element quantities only with registered verified protocols. Binary and higher-order systems remain within held-out DFT energy/force/virial validation and the separate Simulation stage, not physical-property campaign targets. EOS, defect energetics, phase energy differences, thermal stability, MD and diffusion may be reusable scientific jobs or future Simulation capabilities, not instructions to execute every job on every seed.
+
+See Training PDD §§36–38, 51–52 for the detailed target and seed contracts.
 
 ### Cell replication
 
@@ -1001,7 +997,7 @@ NEP should remain the first MLIP backend. The interface should eventually distin
 
 ### 14.6 Simulation/validation backend
 
-The engine-neutral `job_library/` owns protocol declarations, versioned source resources, parameter validation and input materialisation, not Slurm, result scoring or campaign decisions. Two job kinds are supported by the contract: fixed scientific-input templates and versioned checkpoint-capable Python drivers. Each requires protocol version, input/source hashes, explicit model identity and declared output contract. Engine adapters own executable commands, scientific configuration, parsing and output semantic validation. The same job can be requested by Validation to compare against known references or by future Simulation to calculate unknowns; job science is identical, interpretation differs. Drivers must not submit untracked child Slurm jobs.
+The engine-neutral `job_library/` owns protocol declarations, versioned source resources, parameter validation and input materialisation, not Slurm, result scoring or campaign decisions. Two job kinds are supported by the contract: literal fixed scientific-input files and versioned checkpoint-capable Python drivers. Each requires protocol version, input/source hashes, explicit model identity and declared output contract. Engine adapters own executable commands, scientific configuration, parsing and output semantic validation. The same job can be requested by Validation to compare against known references or by future Simulation to calculate unknowns; job science is identical, interpretation differs. Drivers must not submit untracked child Slurm jobs.
 
 For example, `gpumd:static_prediction:v1` uses `protocol.json` and `run.in` with GPUMD; illustrative `lammps:static_prediction:v1` uses `protocol.json` and `in.lammps` with a LAMMPS command. Both materialise versioned inputs, submit through the shared executor, reconcile persisted attempts and hand outputs to their adapter. LAMMPS and CALPHAD are future backends, not delivered by Campaign M1.
 
@@ -1018,7 +1014,7 @@ GPUMD should provide:
 
 ### Phase A: trustworthy single-model pipeline
 
-Campaign M1 order is normative within this roadmap: engine-neutral library ([#213](https://github.com/rk-8194/nepflow/issues/213)) → tracked shared executor ([#214](https://github.com/rk-8194/nepflow/issues/214)) → reusable GPUMD validation ([#215](https://github.com/rk-8194/nepflow/issues/215)) → candidate-level orchestration and workflow handoff ([#221](https://github.com/rk-8194/nepflow/issues/221)) → adaptive acquisition → real-HPC demonstration. Simulation is separate and out of Phase A; no Simulation implementation is implied.
+Campaign M1 dependency order is engine-neutral library (#213) → tracked shared executor (#214) → reusable GPUMD validation (#215–#220) → correction to the pure-element CSV and seed-driven preparation contract in §7.7 → future candidate-level orchestration, adaptive acquisition and real-HPC demonstration. The former #221–#226 issues are closed as not planned; this is design intent, not an active issue schedule. Simulation remains separate.
 
 Before automated optimisation:
 
@@ -1137,10 +1133,10 @@ A V1 end-to-end workflow should not be considered complete until all of the foll
    Migrate file-fragmented state toward an authoritative transactional project ledger.
 
 7. **Implement NEP candidate optimisation.**  
-   Follow the Campaign M1 order in §15; retain separate candidate Training/Validation records, batch barriers, comparable metrics, validation gates, and scientifically eligible model promotion.
+   Follow the design dependency order in §15; retain separate candidate Training/Validation records, batch barriers, comparable metrics, validation gates, and scientifically eligible model promotion.
 
 8. **Expand GPUMD simulation suites.**  
-   Add physical-property and finite-temperature validations relevant to each target system.
+   Add opt-in pure-element physical-property validation from existing seeds; broader system-specific simulations are separate.
 
 9. **Add active-learning feedback.**  
    Feed extrapolative/failed/interesting structures back into sparse DFT selection.
