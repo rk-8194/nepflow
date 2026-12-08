@@ -14,6 +14,12 @@ from nepflow.io.paths import project_relative_path, validate_project_relative_pa
 GENERATION_MANIFEST_SCHEMA = "nepflow.generation_manifest.v2"
 
 
+def seed_artifact_relative_path(structures_path: Path) -> Path:
+    """Return the canonical project-relative persisted seed-artifact path."""
+
+    return structures_path / "seeds" / "base_structures.xyz"
+
+
 class GenerationExecutionMode(str, Enum):
     """Execution intent supplied to the generation stage."""
 
@@ -85,7 +91,7 @@ class GenerationRequest:
     def seeds_relative_path(self) -> Path:
         """Canonical persisted location for the project seed artifact."""
 
-        return self.structures_path / "seeds" / "base_structures.xyz"
+        return seed_artifact_relative_path(self.structures_path)
 
 
 @dataclass(frozen=True, slots=True)

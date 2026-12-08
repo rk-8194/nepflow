@@ -14,7 +14,7 @@ from ase.io import write
 from nepflow.domain.identities import annotate_structure_ids
 from nepflow.io.atomic import atomic_write_text
 
-from .models import GenerationRequest
+from .models import GenerationRequest, seed_artifact_relative_path
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ def run_debug(request: GenerationRequest) -> list[Any]:
         atoms.rattle(stdev=0.01, seed=request.random_seed + index)
         atoms.info["config_type"] = f"debug_{crystal}_{index:04d}"
         atoms.info["generator"] = "debug"
+        atoms.info["crystal_structure"] = crystal
         atoms.info["elements"] = elements
         atoms.info["seed_id"] = f"seed_{index:06d}"
         if gas_elements:
@@ -72,7 +73,7 @@ def run_debug(request: GenerationRequest) -> list[Any]:
 
     annotate_structure_ids(structures)
     structures_dir = request.project_dir / request.structures_path
-    seeds_file = structures_dir / "seeds" / "base_structures.xyz"
+    seeds_file = request.project_dir / seed_artifact_relative_path(request.structures_path)
     seeds_file.parent.mkdir(parents=True, exist_ok=True)
     rendered = StringIO()
     write(rendered, structures, format="extxyz")

@@ -39,6 +39,7 @@ from .reconciliation import (
     ValidationReconciliationResult,
 )
 from .resolution import ResolvedModelDataset, resolve_model_dataset
+from .seeds import SelectedSeed, select_validation_seeds
 from .stage import ValidationStage, ValidationStageResult
 from .suite import PropertyEvaluationRecord, ValidationSuiteCoordinator, ValidationSuiteResult
 from .target_csv import TargetRow, load_target_rows
@@ -79,6 +80,8 @@ __all__ = [
     "prepare_validation_cases",
     "TargetRow",
     "load_target_rows",
+    "SelectedSeed",
+    "select_validation_seeds",
     "resolve_model_dataset",
     "ResolvedPropertyTarget",
     "ResolvedPropertyTargetSet",
