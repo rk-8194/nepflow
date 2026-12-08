@@ -21,7 +21,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--job-run-id", required=True)
     parser.add_argument("--model-run-id", required=True)
     parser.add_argument("--gpumd-command-json", required=True)
-    parser.add_argument("--checkpoint-path", type=Path)
     return parser
 
 
@@ -39,10 +38,9 @@ def main(argv: list[str] | None = None) -> int:
         protocol = load_melting_protocol(job)
         run_two_phase_melting(
             job,
-            args.attempt_directory,
+            args.attempt_directory.resolve(),
             protocol,
             gpumd_command=tuple(command),
-            checkpoint_path=args.checkpoint_path,
         )
         return 0
     except Exception as exc:

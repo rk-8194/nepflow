@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -14,8 +14,9 @@ import numpy as np
 from ase import Atoms
 from ase.io import read as ase_read
 from ase.io import write as ase_write
-from ase.units import kB
-from scipy.special import sph_harm
+from ase.neighborlist import neighbor_list
+from ase.units import fs, kB
+from scipy.special import sph_harm_y
 
 from nepflow.domain.models import ModelRunRecord
 from nepflow.domain.properties import PropertyObservation
@@ -35,7 +36,7 @@ from nepflow.job_library import (
 )
 from nepflow.mlip.gpumd.backend import GpumdBackend
 
-from .lattice import _backend_identity, _model_potential
+from .lattice import _model_potential
 
 if TYPE_CHECKING:
     from nepflow.stages.validation.targets import ResolvedPropertyTarget
@@ -160,8 +161,8 @@ class MeltingProtocol:
             raise ConfigurationError("melting settings do not provide sufficient scientific budget")
         if self.barostat_period_steps < 200:
             raise ConfigurationError("GPUMD MTTK barostat period must be at least 200 timesteps")
-        if self.production_steps < self.sample_stride * self.block_size_frames:
-            raise ConfigurationError("production_steps must provide at least one analysis block")
+        if self.production_steps < 5 * self.sample_stride * self.block_size_frames:
+            raise ConfigurationError("production_steps must provide at least five analysis blocks")
         if self.production_steps % self.sample_stride != 0:
             raise ConfigurationError("production_steps must be divisible by sample_stride")
         if not 0.0 < self.classifier_overlap_limit < 1.0:
@@ -213,6 +214,7 @@ class PhaseGrowthResult:
     initial_solid_fraction: float
     final_solid_fraction: float
     trajectory_sha256: str
+    q6_neighbor_cutoff_A: float | None = None
     calibration_solid_median: float | None = None
     calibration_liquid_median: float | None = None
     threshold: float | None = None
@@ -220,7 +222,7 @@ class PhaseGrowthResult:
     bootstrap_replicates: int | None = None
     frame_times_ps: tuple[float, ...] = ()
     solid_fractions: tuple[float, ...] = ()
-    source_hashes: Mapping[str, str] = MappingProxyType({})
+    source_hashes: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         temperature = _finite(self.temperature_K, "temperature_K")
@@ -268,6 +270,7 @@ class PhaseGrowthResult:
             "initial_solid_fraction": self.initial_solid_fraction,
             "final_solid_fraction": self.final_solid_fraction,
             "trajectory_sha256": self.trajectory_sha256,
+            "q6_neighbor_cutoff_A": self.q6_neighbor_cutoff_A,
             "calibration_solid_median": self.calibration_solid_median,
             "calibration_liquid_median": self.calibration_liquid_median,
             "threshold": self.threshold,
@@ -393,81 +396,57 @@ def _reference_condition(atoms: Atoms, field: str) -> float:
     return _finite(value, f"reference {field}")
 
 
-def _minimum_image_vectors(frame: Atoms) -> tuple[np.ndarray, ...]:
-    fractional = np.asarray(frame.get_scaled_positions(wrap=False), dtype=float)
-    cell = np.asarray(frame.cell.array, dtype=float)
-    vectors: list[np.ndarray] = []
-    for index in range(len(frame)):
-        for other in range(len(frame)):
-            if index == other:
-                continue
-            delta = fractional[other] - fractional[index]
-            delta -= np.rint(delta)
-            vector = delta @ cell
-            distance = float(np.linalg.norm(vector))
-            if distance > 1.0e-12 and math.isfinite(distance):
-                vectors.append(vector)
-    return tuple(vectors)
-
-
 def _derive_q6_cutoff(solid: Atoms, protocol: MeltingProtocol) -> float:
-    """Choose the midpoint of the first sufficiently separated neighbor shell.
+    """Determine the first separated neighbor shell from the solid reference."""
 
-    The rule is based only on the verified solid snapshot: sorted minimum-image
-    pair distances are scanned for the first ratio at least
-    ``q6_neighbor_gap_ratio``.  Q6 uses SciPy's fixed ``sph_harm`` convention
-    below, where azimuth is the third argument and polar angle is the fourth.
-    """
-
-    distances = sorted(float(np.linalg.norm(vector)) for vector in _minimum_image_vectors(solid))
-    if len(distances) < protocol.q6_reference_min_atoms:
+    _validate_frame(solid, "solid reference")
+    if len(solid) < protocol.q6_reference_min_atoms:
+        raise MlipError("solid reference contains too few atoms")
+    heights = 1.0 / np.linalg.norm(np.asarray(solid.cell.reciprocal()), axis=1)
+    radius = min(
+        3.0 * (solid.get_volume() / len(solid)) ** (1.0 / 3.0),
+        0.499 * float(np.min(heights)),
+    )
+    distances = np.sort(
+        np.asarray(neighbor_list("d", solid, radius, self_interaction=False), dtype=float)
+    )
+    if distances.size < 2 or not np.isfinite(distances).all() or distances[0] <= 1e-12:
         raise MlipError("solid reference has insufficient neighbor-shell geometry")
-    gaps = [
-        (distances[index + 1] / distances[index], index)
-        for index in range(len(distances) - 1)
-        if distances[index] > 0.0
-    ]
-    eligible = [item for item in gaps if item[0] >= protocol.q6_neighbor_gap_ratio]
-    if not eligible:
+    gaps = np.flatnonzero(distances[1:] / distances[:-1] >= protocol.q6_neighbor_gap_ratio)
+    if gaps.size == 0:
         raise MlipError("solid reference has no calibrated neighbor-shell separation")
-    _ratio, index = min(eligible, key=lambda item: (item[1], -item[0]))
-    cutoff = (distances[index] + distances[index + 1]) / 2.0
-    if not math.isfinite(cutoff) or cutoff <= distances[0]:
-        raise MlipError("derived Q6 neighbor cutoff is invalid")
-    return cutoff
+    index = int(gaps[0])
+    return float((distances[index] + distances[index + 1]) / 2.0)
 
 
 def _q6_scores(frame: Atoms, cutoff: float, protocol: MeltingProtocol) -> np.ndarray:
+    """Compute local Q6 from periodic neighbor vectors, without all-pairs loops."""
     _validate_frame(frame, "Q6 frame")
-    fractional = np.asarray(frame.get_scaled_positions(wrap=False), dtype=float)
-    cell = np.asarray(frame.cell.array, dtype=float)
-    scores = np.empty(len(frame), dtype=float)
-    m_values = np.arange(-_Q6_L, _Q6_L + 1)
-    for index in range(len(frame)):
-        directions: list[np.ndarray] = []
-        for other in range(len(frame)):
-            if index == other:
-                continue
-            delta = fractional[other] - fractional[index]
-            delta -= np.rint(delta)
-            vector = delta @ cell
-            distance = float(np.linalg.norm(vector))
-            if 1.0e-12 < distance <= cutoff:
-                directions.append(vector / distance)
-        if len(directions) < protocol.q6_min_neighbors:
-            raise MlipError("Q6 frame contains an atom with insufficient neighbors")
-        harmonics = np.zeros(2 * _Q6_L + 1, dtype=complex)
-        for direction in directions:
-            polar = math.acos(float(np.clip(direction[2], -1.0, 1.0)))
-            azimuth = math.atan2(float(direction[1]), float(direction[0]))
-            harmonics += np.asarray(
-                [sph_harm(int(m), _Q6_L, azimuth, polar) for m in m_values], dtype=complex
-            )
-        harmonics /= len(directions)
-        score = math.sqrt(4.0 * math.pi / (2.0 * _Q6_L + 1.0) * float(np.sum(np.abs(harmonics) ** 2)))
-        if not math.isfinite(score):
-            raise MlipError("Q6 score is nonfinite")
-        scores[index] = score
+    heights = 1.0 / np.linalg.norm(np.asarray(frame.cell.reciprocal()), axis=1)
+    if cutoff >= 0.5 * float(np.min(heights)):
+        raise MlipError("Q6 cutoff exceeds the unique periodic-image range")
+    centers, vectors, distances = neighbor_list(
+        "iDd", frame, cutoff, self_interaction=False
+    )
+    centers = np.asarray(centers, dtype=np.intp)
+    vectors = np.asarray(vectors, dtype=float)
+    distances = np.asarray(distances, dtype=float)
+    if not np.isfinite(distances).all() or np.any(distances <= 1e-12):
+        raise MlipError("invalid Q6 neighbor distance")
+    counts = np.bincount(centers, minlength=len(frame))
+    if np.any(counts < protocol.q6_min_neighbors):
+        raise MlipError("Q6 frame contains an atom with insufficient neighbors")
+    polar = np.arccos(np.clip(vectors[:, 2] / distances, -1.0, 1.0))
+    azimuth = np.arctan2(vectors[:, 1], vectors[:, 0])
+    q_squared = np.zeros(len(frame), dtype=float)
+    for m in range(-_Q6_L, _Q6_L + 1):
+        harmonics = sph_harm_y(_Q6_L, m, polar, azimuth)
+        summed = np.zeros(len(frame), dtype=complex)
+        np.add.at(summed, centers, harmonics)
+        q_squared += np.abs(summed / counts) ** 2
+    scores = np.sqrt(4.0 * math.pi / (2.0 * _Q6_L + 1.0) * q_squared)
+    if not np.isfinite(scores).all():
+        raise MlipError("Q6 score is nonfinite")
     return scores
 
 
@@ -507,7 +486,12 @@ def _calibrate_classifier(
 
 
 def _frame_time_ps(frame: Atoms) -> float:
-    for key, scale in (("time_ps", 1.0), ("time_fs", 0.001), ("time", 0.001)):
+    for key, scale in (
+        ("Time", 0.001),
+        ("time_ps", 1.0),
+        ("time_fs", 0.001),
+        ("time", 0.001),
+    ):
         if key in frame.info:
             value = _finite(frame.info[key], f"trajectory {key}") * scale
             if value < 0.0:
@@ -609,6 +593,8 @@ def classify_phase_growth(
     solid_reference_path: Path,
     liquid_reference_path: Path,
     protocol: MeltingProtocol,
+    *,
+    reference: Atoms,
 ) -> PhaseGrowthResult:
     """Calibrate Q6 against pure references and classify a production trajectory."""
 
@@ -618,7 +604,7 @@ def classify_phase_growth(
     trajectory = _read_frames(Path(trajectory_path), "two-phase trajectory")
     times, fractions = _trajectory_fractions(
         trajectory,
-        reference=trajectory[0],
+        reference=reference,
         cutoff=cutoff,
         threshold=threshold,
         protocol=protocol,
@@ -659,6 +645,7 @@ def classify_phase_growth(
         initial_solid_fraction=fractions[0],
         final_solid_fraction=fractions[-1],
         trajectory_sha256=trajectory_sha256,
+        q6_neighbor_cutoff_A=cutoff,
         calibration_solid_median=solid_median,
         calibration_liquid_median=liquid_median,
         threshold=threshold,
@@ -928,6 +915,7 @@ def prepare_melting_job(
         "nep_sha256": source_hashes[3],
         "request_sha256": request_sha256,
         "definition_sha256": definition_sha256,
+        "backend_identity": _melting_backend_identity(backend.command),
     }
     working_directory = _melting_working_directory(two_phase_path, model, identity)
     request_source = working_directory.parent / f"{working_directory.name}.melting_request.json"
@@ -944,7 +932,7 @@ def prepare_melting_job(
                 JobInputBinding("nep_txt", potential_path, source_hashes[3]),
                 JobInputBinding("melting_request_json", request_source, request_sha256),
             ),
-            backend_identity=_backend_identity(backend),
+            backend_identity=identity["backend_identity"],
             model_run_id=model.model_run_id,
         ),
         registry=registry,
@@ -958,11 +946,20 @@ def _required_hash(path: Path, label: str) -> str:
     return value
 
 
+def _melting_backend_identity(command: tuple[str, ...]) -> str:
+    return "gpumd-melting:" + canonical_json_bytes(
+        {
+            "gpumd_command": list(command),
+            "algorithm_sha256": _required_hash(Path(__file__), "melting algorithm"),
+        }
+    ).decode("utf-8")
+
+
 def _load_materialized_job(path: Path, registry: JobRegistry | None = None) -> MaterializedJob:
     """Reconstruct and verify a materialized job from its immutable manifest."""
 
     root = Path(path)
-    manifest_path = root / "scientific_job.json"
+    manifest_path = root / "scientific_job_manifest.json"
     manifest = read_json_object(manifest_path, error_type=StateError)
     context = manifest.get("context")
     key_payload = context.get("key") if isinstance(context, Mapping) else None
@@ -971,6 +968,8 @@ def _load_materialized_job(path: Path, registry: JobRegistry | None = None) -> M
     key = JobKey(key_payload["engine"], key_payload["protocol"], key_payload["version"])
     active_registry = registry or JobRegistry()
     definition = active_registry.resolve(key)
+    if key != _KEY or manifest.get("definition_sha256") != active_registry.definition_hash(key):
+        raise StateError("materialized melting job definition identity changed")
     if manifest.get("expected_outputs") != [
         {"name": item.name, "relative_path": item.relative_path, "required": item.required}
         for item in definition.outputs
@@ -1033,6 +1032,7 @@ def _write_trial_model(source: Atoms, path: Path, temperature_K: float, seed: in
         raise MlipError("two-phase structure contains invalid atomic masses")
     velocities = rng.normal(size=(len(atoms), 3)) * np.sqrt(kB * temperature_K / masses)[:, None]
     velocities -= np.average(velocities, axis=0, weights=masses)
+    velocities *= fs
     if not np.isfinite(velocities).all():
         raise MlipError("deterministic trial velocities are nonfinite")
     if "vel" in atoms.arrays:
@@ -1098,6 +1098,7 @@ def _phase_result_from_mapping(value: Mapping[str, Any]) -> PhaseGrowthResult:
         initial_solid_fraction=value["initial_solid_fraction"],
         final_solid_fraction=value["final_solid_fraction"],
         trajectory_sha256=value["trajectory_sha256"],
+        q6_neighbor_cutoff_A=value.get("q6_neighbor_cutoff_A"),
         calibration_solid_median=value.get("calibration_solid_median"),
         calibration_liquid_median=value.get("calibration_liquid_median"),
         threshold=value.get("threshold"),
@@ -1210,6 +1211,7 @@ def _run_trial(
         inputs["solid_reference_xyz"],
         inputs["liquid_reference_xyz"],
         trial_protocol,
+        reference=_read_frames(inputs["two_phase_xyz"], "two-phase structure")[0],
     )
     trial_hashes = dict(result.source_hashes)
     trial_hashes.update(
@@ -1221,13 +1223,7 @@ def _run_trial(
             "restart.xyz": _required_hash(trial_directory / "restart.xyz", "restart.xyz"),
         }
     )
-    result = PhaseGrowthResult(
-        **{
-            **result.to_dict(),
-            "confidence_interval": tuple(result.confidence_interval),
-            "source_hashes": trial_hashes,
-        }
-    )
+    result = replace(result, source_hashes=trial_hashes)
     summary = _trial_summary(trial_id, temperature_K, seed, result, trial_directory)
     atomic_write_text(trial_directory / "trial_summary.json", dumps(summary), encoding="utf-8")
     return result
@@ -1249,6 +1245,9 @@ def _checkpoint_payload(
     lower_K: float,
     upper_K: float,
     previous_attempt_id: str | None,
+    *,
+    trial_directories: Mapping[str, Path],
+    pending_trial: Mapping[str, object] | None,
 ) -> dict[str, object]:
     return {
         "schema_version": _CHECKPOINT_SCHEMA,
@@ -1260,6 +1259,7 @@ def _checkpoint_payload(
         "backend_identity": job.backend_identity,
         "attempt_id": attempt_directory.name,
         "previous_attempt_id": previous_attempt_id,
+        "pending_trial": pending_trial,
         "source_hashes": _job_source_hashes(job, protocol),
         "lower_K": lower_K,
         "upper_K": upper_K,
@@ -1267,14 +1267,14 @@ def _checkpoint_payload(
             {
                 "trial_id": trial_id,
                 "temperature_K": temperature_K,
-                "trial_directory": str(attempt_directory / "trials" / trial_id),
+                "trial_directory": str(trial_directories[trial_id]),
                 "run_in_sha256": result.source_hashes["run.in"],
                 "output_sha256": {
                     name: result.source_hashes[f"{name}"]
                     for name in ("trajectory.xyz", "thermo.out", "restart.xyz")
                 },
                 "summary_sha256": _required_hash(
-                    attempt_directory / "trials" / trial_id / "trial_summary.json",
+                    trial_directories[trial_id] / "trial_summary.json",
                     "trial summary",
                 ),
                 "result": result.to_dict(),
@@ -1292,7 +1292,13 @@ def _validate_checkpoint(
     path: Path,
     job: MaterializedJob,
     protocol: MeltingProtocol,
-) -> tuple[list[tuple[str, float, PhaseGrowthResult]], float, float, str | None]:
+) -> tuple[
+    list[tuple[str, float, PhaseGrowthResult]],
+    float,
+    float,
+    str | None,
+    dict[str, Path],
+]:
     payload = read_json_object(path, error_type=StateError)
     if payload.get("schema_version") != _CHECKPOINT_SCHEMA:
         raise StateError("unsupported two-phase melting checkpoint schema")
@@ -1320,6 +1326,8 @@ def _validate_checkpoint(
     if not isinstance(raw_trials, list):
         raise StateError("two-phase melting checkpoint trials are malformed")
     trials: list[tuple[str, float, PhaseGrowthResult]] = []
+    trial_directories: dict[str, Path] = {}
+    attempts_root = (job.working_directory / "attempts").resolve()
     for raw_trial in raw_trials:
         if not isinstance(raw_trial, Mapping):
             raise StateError("two-phase melting checkpoint trial is malformed")
@@ -1328,6 +1336,13 @@ def _validate_checkpoint(
         if not isinstance(trial_id, str) or not trial_id.strip() or not isinstance(trial_directory, str):
             raise StateError("two-phase melting checkpoint trial identity is malformed")
         directory = Path(trial_directory)
+        if (
+            not directory.resolve().is_relative_to(attempts_root)
+            or directory.name != trial_id
+            or directory.parent.name != "trials"
+            or trial_id in trial_directories
+        ):
+            raise StateError("two-phase melting checkpoint trial identity is invalid")
         summary_path = directory / "trial_summary.json"
         if directory.is_symlink() or not directory.is_dir() or not summary_path.is_file():
             raise StateError("two-phase melting checkpoint trial artifacts are missing")
@@ -1359,11 +1374,51 @@ def _validate_checkpoint(
         if not isinstance(raw_result, Mapping) or raw_result != summary_result.to_dict():
             raise StateError("two-phase melting checkpoint trial result changed")
         trials.append((trial_id, summary_temperature, summary_result))
+        trial_directories[trial_id] = directory.resolve()
+    pending = payload.get("pending_trial")
+    if pending is not None:
+        if not isinstance(pending, Mapping):
+            raise StateError("invalid pending trial checkpoint record")
+        trial_id = pending["trial_id"]
+        temperature = _finite(pending["temperature_K"], "pending trial temperature")
+        directory = Path(pending["trial_directory"])
+        if (
+            not isinstance(trial_id, str)
+            or trial_id in trial_directories
+            or directory.name != trial_id
+            or directory.parent.name != "trials"
+            or not directory.resolve().is_relative_to(
+                (job.working_directory / "attempts").resolve()
+            )
+        ):
+            raise StateError("pending trial identity is invalid")
+        summary_path = directory / "trial_summary.json"
+        if summary_path.exists():
+            if summary_path.is_symlink() or not summary_path.is_file():
+                raise StateError("pending trial summary is not a regular file")
+            summary = read_json_object(summary_path, error_type=StateError)
+            _verify_trial_artifacts(directory, summary)
+            saved_id, saved_temperature, result = _load_trial_summary(summary_path)
+            if (
+                saved_id != trial_id
+                or saved_temperature != temperature
+                or result.temperature_K != temperature
+                or summary["seed"] != pending["seed"]
+                or summary["run_in_sha256"] != sha256_bytes(
+                    _trial_run_in(temperature, protocol).encode("utf-8")
+                )
+                or summary["nep_txt_sha256"] != job.input_sha256["nep_txt"]
+            ):
+                raise StateError("pending trial summary differs from checkpoint")
+            trials.append((trial_id, temperature, result))
+            trial_directories[trial_id] = directory.resolve()
+        # No complete summary: leave the partial trial in its original attempt.
+        # Replay schedules the same trial and seed in the new attempt.
     lower = _finite(payload.get("lower_K"), "checkpoint lower_K")
     upper = _finite(payload.get("upper_K"), "checkpoint upper_K")
     if not 0.0 < lower < upper:
         raise StateError("two-phase melting checkpoint bracket is invalid")
-    return trials, lower, upper, str(attempt_id)
+    return trials, lower, upper, str(attempt_id), trial_directories
 
 
 def _result_source_hashes(
@@ -1388,7 +1443,6 @@ def run_two_phase_melting(
     protocol: MeltingProtocol,
     *,
     gpumd_command: tuple[str, ...],
-    checkpoint_path: Path | None = None,
 ) -> MeltingDriverResult:
     """Run bounded NPT trials in one worker allocation and checkpoint every step."""
 
@@ -1400,14 +1454,12 @@ def run_two_phase_melting(
         raise StateError("scientific attempt directory is not a regular directory")
     if not gpumd_command or any(not isinstance(token, str) or not token.strip() for token in gpumd_command):
         raise ConfigurationError("gpumd_command must be a nonempty argv tuple")
+    if job.backend_identity != _melting_backend_identity(gpumd_command):
+        raise StateError("melting command differs from materialized backend identity")
     inputs = _attempt_inputs(job, attempt_directory)
     loaded_protocol = load_melting_protocol(job)
-    if protocol != loaded_protocol and protocol.trial_temperature_K is None:
+    if protocol != loaded_protocol:
         raise StateError("supplied melting protocol differs from verified materialized resources")
-    if protocol.trial_temperature_K is not None:
-        protocol = replace(protocol, trial_temperature_K=None)
-    if protocol.settings_sha256 != loaded_protocol.settings_sha256 or protocol.driver_sha256 != loaded_protocol.driver_sha256 or protocol.request_sha256 != loaded_protocol.request_sha256:
-        raise StateError("supplied melting protocol resource identity differs from the job")
     two_phase = _read_frames(inputs["two_phase_xyz"], "two-phase structure")[0]
     solid = _read_frames(inputs["solid_reference_xyz"], "solid reference")[0]
     liquid = _read_frames(inputs["liquid_reference_xyz"], "liquid reference")[0]
@@ -1416,148 +1468,123 @@ def run_two_phase_melting(
         inputs["solid_reference_xyz"], inputs["liquid_reference_xyz"], protocol
     )
     _validate_slab_geometry(two_phase, _q6_scores(two_phase, cutoff, protocol) >= threshold, cutoff, protocol)
-    checkpoint = Path(checkpoint_path) if checkpoint_path is not None else attempt_directory / "melting_checkpoint.json"
+    attempt_directory = attempt_directory.resolve()
+    checkpoint = attempt_directory / "melting_checkpoint.json"
     trials: list[tuple[str, float, PhaseGrowthResult]] = []
-    lower = protocol.temperature_low_K
-    upper = protocol.temperature_high_K
+    trial_directories: dict[str, Path] = {}
     previous_attempt_id: str | None = None
     if checkpoint.exists():
         if checkpoint.is_symlink() or not checkpoint.is_file():
             raise StateError("melting checkpoint is not a regular file")
-        trials, lower, upper, previous_attempt_id = _validate_checkpoint(checkpoint, job, protocol)
-    by_trial_id = {trial_id: (temperature, result) for trial_id, temperature, result in trials}
-    sequence = len(trials)
+        trials, _, _, previous_attempt_id, trial_directories = _validate_checkpoint(
+            checkpoint, job, protocol
+        )
+    lower = protocol.temperature_low_K
+    upper = protocol.temperature_high_K
+    completed = {trial_id: (temperature, result) for trial_id, temperature, result in trials}
+    replayed: set[str] = set()
 
-    def save() -> None:
+    def save(pending_trial: Mapping[str, object] | None = None) -> None:
         _save_checkpoint(
             checkpoint,
-            _checkpoint_payload(job, attempt_directory, protocol, trials, lower, upper, previous_attempt_id),
+            _checkpoint_payload(
+                job, attempt_directory, protocol, trials, lower, upper,
+                previous_attempt_id,
+                trial_directories=trial_directories,
+                pending_trial=pending_trial,
+            ),
         )
 
     def trial(trial_id: str, temperature: float) -> PhaseGrowthResult:
-        nonlocal sequence
-        existing = by_trial_id.get(trial_id)
+        existing = completed.get(trial_id)
         if existing is not None:
+            if existing[0] != temperature or existing[1].temperature_K != temperature:
+                raise StateError("checkpoint trial temperature differs from replay")
+            replayed.add(trial_id)
             return existing[1]
+        if set(completed) != replayed:
+            raise StateError("checkpoint contains trials outside the replayed bracket sequence")
         if len(trials) >= protocol.max_trials:
             raise _Undetermined("max_trials")
-        if len(trials) * protocol.production_steps >= protocol.max_total_production_steps:
+        if (len(trials) + 1) * protocol.production_steps > protocol.max_total_production_steps:
             raise _Undetermined("production_budget_exhausted")
-        sequence += 1
+        seed = protocol.random_seed + len(trials) + 1
+        directory = attempt_directory / "trials" / trial_id
+        save({
+            "trial_id": trial_id,
+            "temperature_K": temperature,
+            "seed": seed,
+            "trial_directory": str(directory),
+        })
         result = _run_trial(
             trial_id=trial_id,
             temperature_K=temperature,
-            seed=protocol.random_seed + sequence,
+            seed=seed,
             attempt_directory=attempt_directory,
             inputs=inputs,
             job=job,
             protocol=protocol,
-            gpumd_command=tuple(gpumd_command),
+            gpumd_command=gpumd_command,
         )
         trials.append((trial_id, temperature, result))
-        by_trial_id[trial_id] = (temperature, result)
+        trial_directories[trial_id] = directory
+        completed[trial_id] = (temperature, result)
+        replayed.add(trial_id)
         save()
         return result
 
-    try:
-        low_result = trial("trial_0001_low", lower)
-        high_result = trial("trial_0002_high", upper)
-    except _Undetermined as exc:
-        result = MeltingDriverResult(
-            job.job_run_id,
-            str(job.model_run_id),
-            "undetermined",
-            lower,
-            upper,
-            None,
-            None,
-            exc.reason,
-            tuple(item[2] for item in trials),
-            _result_source_hashes(job, protocol, trials),
-        )
-        _write_result(attempt_directory / "melting_result.json", result)
-        return result
-    except MlipError as exc:
-        result = MeltingDriverResult(
-            job.job_run_id,
-            str(job.model_run_id),
-            "undetermined",
-            lower,
-            upper,
-            None,
-            None,
-            f"trial_execution_failed:{exc}",
-            tuple(item[2] for item in trials),
-            _result_source_hashes(job, protocol, trials),
-        )
-        _write_result(attempt_directory / "melting_result.json", result)
-        return result
-    if low_result.classification != "freezing" or high_result.classification != "melting":
-        result = MeltingDriverResult(
-            job.job_run_id,
-            str(job.model_run_id),
-            "undetermined",
-            lower,
-            upper,
-            None,
-            None,
-            "invalid_initial_bracket",
-            tuple(item[2] for item in trials),
-            _result_source_hashes(job, protocol, trials),
-        )
-        _write_result(attempt_directory / "melting_result.json", result)
-        return result
-    while True:
-        if upper - lower <= protocol.target_bracket_width_K:
-            result = MeltingDriverResult(
-                job.job_run_id,
-                str(job.model_run_id),
-                "converged",
-                lower,
-                upper,
-                (lower + upper) / 2.0,
-                (upper - lower) / 2.0,
-                "bracket_converged",
-                tuple(item[2] for item in trials),
-                _result_source_hashes(job, protocol, trials),
-            )
-            _write_result(attempt_directory / "melting_result.json", result)
-            return result
-        midpoint = (lower + upper) / 2.0
-        trial_number = len(trials) + 1
-        midpoint_result = trial(f"trial_{trial_number:04d}_mid", midpoint)
-        if midpoint_result.classification == "ambiguous":
-            resolved: PhaseGrowthResult | None = None
-            midpoint_id = f"trial_{trial_number:04d}_mid"
-            for repeat in range(1, protocol.max_ambiguous_repeats + 1):
-                repeat_id = f"{midpoint_id}_ambiguous_{repeat:02d}"
-                repeat_result = trial(repeat_id, midpoint)
-                if repeat_result.classification != "ambiguous":
-                    resolved = repeat_result
-                    break
-            if resolved is None:
-                result = MeltingDriverResult(
-                    job.job_run_id,
-                    str(job.model_run_id),
-                    "undetermined",
-                    lower,
-                    upper,
-                    None,
-                    None,
-                    "ambiguous_trial_unresolved",
-                    tuple(item[2] for item in trials),
-                    _result_source_hashes(job, protocol, trials),
-                )
-                _write_result(attempt_directory / "melting_result.json", result)
-                return result
-            midpoint_result = resolved
-        if midpoint_result.classification == "freezing":
-            lower = midpoint
-        elif midpoint_result.classification == "melting":
-            upper = midpoint
-        else:  # pragma: no cover - guarded above
-            raise StateError("unexpected midpoint classification")
+    def finish(
+        status: Literal["converged", "undetermined"], reason: str
+    ) -> MeltingDriverResult:
+        if set(completed) != replayed:
+            raise StateError("checkpoint contains unreplayed trials")
         save()
+        result = MeltingDriverResult(
+            job.job_run_id,
+            str(job.model_run_id),
+            status,
+            lower,
+            upper,
+            (lower + upper) / 2.0 if status == "converged" else None,
+            (upper - lower) / 2.0 if status == "converged" else None,
+            reason,
+            tuple(item[2] for item in trials),
+            _result_source_hashes(job, protocol, trials),
+        )
+        _write_result(attempt_directory / "melting_result.json", result)
+        return result
+
+    # Write a local checkpoint even before the first trial. Existing complete
+    # trials keep their originating artifact locations.
+    save()
+    try:
+        low_result = trial("trial_0001_low", protocol.temperature_low_K)
+        high_result = trial("trial_0002_high", protocol.temperature_high_K)
+        if low_result.classification != "freezing" or high_result.classification != "melting":
+            return finish("undetermined", "invalid_initial_bracket")
+
+        iteration = 0
+        while upper - lower > protocol.target_bracket_width_K:
+            iteration += 1
+            midpoint = (lower + upper) / 2.0
+            midpoint_id = f"midpoint_{iteration:04d}"
+            measured = trial(midpoint_id, midpoint)
+            for repeat in range(1, protocol.max_ambiguous_repeats + 1):
+                if measured.classification != "ambiguous":
+                    break
+                measured = trial(f"{midpoint_id}_ambiguous_{repeat:02d}", midpoint)
+            if measured.classification == "ambiguous":
+                return finish("undetermined", "ambiguous_trial_unresolved")
+            if measured.classification == "freezing":
+                lower = midpoint
+            else:
+                upper = midpoint
+            save()
+        return finish("converged", "bracket_converged")
+    except _Undetermined as exc:
+        return finish("undetermined", exc.reason)
+    except MlipError as exc:
+        return finish("undetermined", f"trial_execution_failed:{exc}")
 
 
 class _Undetermined(Exception):
@@ -1609,12 +1636,38 @@ def parse_melting_result(
     result = _result_from_mapping(read_json_object(result_path, error_type=MlipError))
     if result.scientific_job_run_id != job.job_run_id or result.model_run_id != model_run_id:
         raise MlipError("melting result identity differs from the materialized job")
+    protocol = load_melting_protocol(job)
+    checkpoint = attempt_directory / "melting_checkpoint.json"
+    if checkpoint.is_symlink() or not checkpoint.is_file():
+        raise StateError("melting checkpoint is missing or not a regular file")
+    trials, lower, upper, _attempt_id, _trial_directories = _validate_checkpoint(
+        checkpoint, job, protocol
+    )
+    if tuple(item[2] for item in trials) != result.trials:
+        raise StateError("melting checkpoint trial results differ from melting result")
+    if _result_source_hashes(job, protocol, trials) != dict(result.source_hashes):
+        raise StateError("melting checkpoint source hashes differ from melting result")
+    if lower != result.lower_K or upper != result.upper_K:
+        raise StateError("melting checkpoint bounds differ from melting result")
+    if result.status == "converged":
+        if upper - lower > protocol.target_bracket_width_K:
+            raise StateError("converged melting result exceeds the target bracket width")
+        endpoint_results = {temperature: trial for _trial_id, temperature, trial in trials}
+        lower_result = endpoint_results.get(lower)
+        upper_result = endpoint_results.get(upper)
+        if (
+            lower_result is None
+            or upper_result is None
+            or lower_result.classification != "freezing"
+            or upper_result.classification != "melting"
+        ):
+            raise StateError("converged melting result lacks final endpoint classifications")
     if result.status != "converged":
         return result, None
     result_sha256 = _required_hash(result_path, "melting_result.json")
     source_hashes = dict(result.source_hashes)
     source_hashes["melting_result.json"] = result_sha256
-    pressure = load_melting_protocol(job).pressure_GPa
+    pressure = protocol.pressure_GPa
     if result.melting_temperature_K is None or result.bracket_half_width_K is None:
         raise StateError("converged melting result is missing its bracket estimate")
     observation = PropertyObservation(
@@ -1640,33 +1693,24 @@ def parse_melting_result(
 
 def build_melting_driver_command(
     job: MaterializedJob,
-    attempt_directory: Path,
     *,
     gpumd_command: tuple[str, ...],
     python_executable: str,
-    checkpoint_path: Path | None = None,
 ) -> tuple[str, ...]:
-    """Build the concrete argv used by #214 for one packaged driver worker."""
-
     if not python_executable.strip() or not gpumd_command:
         raise ConfigurationError("melting driver command requires Python and GPUMD argv")
-    command = (
+    if job.backend_identity != _melting_backend_identity(gpumd_command):
+        raise StateError("melting command differs from materialized backend identity")
+    return (
         python_executable,
-        str(Path(attempt_directory) / "driver.py"),
-        "--job-working-directory",
-        str(job.working_directory),
-        "--attempt-directory",
-        str(attempt_directory),
-        "--job-run-id",
-        job.job_run_id,
-        "--model-run-id",
-        str(job.model_run_id),
+        "driver.py",
+        "--job-working-directory", str(job.working_directory.resolve()),
+        "--attempt-directory", ".",
+        "--job-run-id", job.job_run_id,
+        "--model-run-id", str(job.model_run_id),
         "--gpumd-command-json",
         canonical_json_bytes(list(gpumd_command)).decode("utf-8"),
     )
-    if checkpoint_path is not None:
-        command += ("--checkpoint-path", str(checkpoint_path))
-    return command
 
 
 __all__ = [

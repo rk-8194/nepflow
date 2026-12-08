@@ -14,7 +14,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
-from nepflow.errors import ArtifactError, ConfigurationError, SchedulerError, StateError
+from nepflow.errors import (
+    ArtifactError,
+    ConfigurationError,
+    MlipError,
+    SchedulerError,
+    StateError,
+)
 from nepflow.hpc.jobs import (
     QueueQueryResult,
     ReconciledJobResult,
@@ -60,6 +66,7 @@ class ScientificExecutionSpec:
     resources: JobResources
     site_prologue: tuple[str, ...] = ()
     max_attempts: int = 1
+    checkpoint_filename: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.job, MaterializedJob):
@@ -92,6 +99,14 @@ class ScientificExecutionSpec:
             or self.max_attempts < 1
         ):
             raise ConfigurationError("max_attempts must be an integer at least 1")
+        if self.checkpoint_filename is not None:
+            name = self.checkpoint_filename
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+\.json", name):
+                raise ConfigurationError("checkpoint_filename must be a local JSON basename")
+            if name in _manifest_files(self.job) or any(
+                output.relative_path == name for output in self.job.expected_outputs
+            ):
+                raise ConfigurationError("checkpoint conflicts with a declared job artifact")
         try:
             prologue = normalize_site_environment_prologue(
                 "\n".join(self.site_prologue),
@@ -219,6 +234,7 @@ def _job_registration(spec: ScientificExecutionSpec) -> dict[str, Any]:
         "model_run_id": spec.job.model_run_id,
         "command": list(spec.command),
         "max_attempts": spec.max_attempts,
+        "checkpoint_filename": spec.checkpoint_filename,
         "status": "prepared",
         "attempt_id": _attempt_id(spec.job.job_run_id, 0),
         "attempt_number": 0,
@@ -338,6 +354,7 @@ class TrackedScientificJobExecutor:
             "job_run_id", "key", "definition_sha256", "manifest_sha256",
             "manifest_path", "working_directory", "backend_identity",
             "model_run_id", "command", "max_attempts",
+            "checkpoint_filename",
         ):
             if registration.get(field) != expected[field]:
                 raise StateError(f"Scientific job registration identity changed: {field}")
@@ -425,7 +442,7 @@ class TrackedScientificJobExecutor:
         return status
 
     def _project_payload(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], status: ScientificJobStatusValue, failure_reason: str | None, evidence: ScientificJobEvidence | None) -> dict[str, Any]:
-        return {"job_run_id": spec.job.job_run_id, "key": spec.job.key.canonical, "definition_sha256": spec.job.definition_sha256, "manifest_sha256": spec.job.manifest_sha256, "manifest_path": str(spec.job.manifest_path.resolve()), "working_directory": str(spec.job.working_directory.resolve()), "backend_identity": spec.job.backend_identity, "model_run_id": spec.job.model_run_id, "command": list(spec.command), "max_attempts": spec.max_attempts, "status": status, "attempt_id": attempt["attempt_id"], "attempt_number": attempt["attempt_number"], "job_id": attempt.get("job_id"), "job_name": attempt["job_name"], "attempt_directory": attempt["attempt_directory"], "failure_reason": failure_reason, "evidence": None if evidence is None else {"output_sha256": dict(evidence.output_sha256), "metadata": dict(evidence.metadata)}}
+        return {"job_run_id": spec.job.job_run_id, "key": spec.job.key.canonical, "definition_sha256": spec.job.definition_sha256, "manifest_sha256": spec.job.manifest_sha256, "manifest_path": str(spec.job.manifest_path.resolve()), "working_directory": str(spec.job.working_directory.resolve()), "backend_identity": spec.job.backend_identity, "model_run_id": spec.job.model_run_id, "command": list(spec.command), "max_attempts": spec.max_attempts, "checkpoint_filename": spec.checkpoint_filename, "status": status, "attempt_id": attempt["attempt_id"], "attempt_number": attempt["attempt_number"], "job_id": attempt.get("job_id"), "job_name": attempt["job_name"], "attempt_directory": attempt["attempt_directory"], "failure_reason": failure_reason, "evidence": None if evidence is None else {"output_sha256": dict(evidence.output_sha256), "metadata": dict(evidence.metadata)}}
 
     def _commit_transition(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], status: ScientificJobStatusValue, *, failure_reason: str | None = None, evidence: ScientificJobEvidence | None = None, scheduler_state: SchedulerJobState | None = None, scheduler_result: ReconciledJobResult | None = None, scheduler_record: SlurmJobRecord | None = None, scheduler_source: str | None = None, job_id: str | None = None) -> ScientificJobStatus:
         with self.state_store.transaction():
@@ -466,6 +483,46 @@ class TrackedScientificJobExecutor:
         attempt_directory.mkdir(parents=True, exist_ok=True)
         manifest = _manifest_files(spec.job)
         expected = set(manifest) | {"run_scientific_job.sh"}
+        checkpoint_transfer: dict[str, str] | None = None
+        if spec.checkpoint_filename is not None:
+            expected.add(spec.checkpoint_filename)
+            if attempt_number > 1:
+                previous = self._current_status(spec.job.job_run_id)
+                if (
+                    previous.status != "retryable_failed"
+                    or previous.attempt_number != attempt_number - 1
+                ):
+                    raise StateError("checkpoint transfer requires the previous failed attempt")
+                source = safe_job_path(
+                    previous.attempt_directory, spec.checkpoint_filename, error_type=StateError
+                )
+                if source.exists() or source.is_symlink():
+                    if source.is_symlink() or not source.is_file():
+                        raise StateError("retry checkpoint is not a regular file")
+                    data = source.read_bytes()
+                    digest = sha256_bytes(data)
+                    if not data or sha256_file(source) != digest:
+                        raise StateError("retry checkpoint changed during transfer")
+                    target = safe_job_path(
+                        attempt_directory, spec.checkpoint_filename, error_type=StateError
+                    )
+                    if target.exists() or target.is_symlink():
+                        if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+                            raise StateError("retry checkpoint conflicts with its previous attempt")
+                    else:
+                        atomic_write_bytes(target, data)
+                    if sha256_file(target) != digest:
+                        raise StateError("retry checkpoint copy failed verification")
+                    checkpoint_transfer = {
+                        "source_attempt_id": previous.attempt_id,
+                        "source_path": str(source.resolve()),
+                        "sha256": digest,
+                    }
+            checkpoint = safe_job_path(
+                attempt_directory, spec.checkpoint_filename, error_type=StateError
+            )
+            if checkpoint_transfer is None and (checkpoint.exists() or checkpoint.is_symlink()):
+                raise StateError("checkpoint destination lacks an authoritative source")
         unexpected = _regular_files(attempt_directory) - expected
         if unexpected:
             raise StateError(f"Scientific attempt directory contains unexpected files: {sorted(unexpected)!r}")
@@ -498,7 +555,7 @@ class TrackedScientificJobExecutor:
         script_hash = sha256_file(script_path)
         if script_hash is None:
             raise StateError(f"Scientific attempt script cannot be hashed: {script_path}")
-        return {"job_run_id": spec.job.job_run_id, "attempt_id": _attempt_id(spec.job.job_run_id, attempt_number), "attempt_number": attempt_number, "status": "submitting", "job_id": None, "job_name": _job_name(spec.job.job_run_id, attempt_number), "attempt_directory": str(attempt_directory.resolve()), "script_path": str(script_path.resolve()), "script_sha256": script_hash, "stdout_path": str(stdout_path.resolve()), "stderr_path": str(stderr_path.resolve()), "resources": _resource_payload(spec.resources), "site_prologue_sha256": _site_prologue_hash(spec.site_prologue), "site_prologue": list(spec.site_prologue), "command": list(spec.command), "manifest_sha256": spec.job.manifest_sha256, "scheduler_state": None, "scheduler_source": None, "scheduler_raw_state": None, "scheduler_reason": None, "scheduler_exit_code": None, "scheduler_stdout_path": None, "scheduler_stderr_path": None, "scheduler_job_id": None, "scheduler_job_name": None, "failure_reason": None, "evidence": None}
+        return {"job_run_id": spec.job.job_run_id, "attempt_id": _attempt_id(spec.job.job_run_id, attempt_number), "attempt_number": attempt_number, "status": "submitting", "job_id": None, "job_name": _job_name(spec.job.job_run_id, attempt_number), "attempt_directory": str(attempt_directory.resolve()), "script_path": str(script_path.resolve()), "script_sha256": script_hash, "stdout_path": str(stdout_path.resolve()), "stderr_path": str(stderr_path.resolve()), "resources": _resource_payload(spec.resources), "site_prologue_sha256": _site_prologue_hash(spec.site_prologue), "site_prologue": list(spec.site_prologue), "command": list(spec.command), "manifest_sha256": spec.job.manifest_sha256, "checkpoint_transfer": checkpoint_transfer, "scheduler_state": None, "scheduler_source": None, "scheduler_raw_state": None, "scheduler_reason": None, "scheduler_exit_code": None, "scheduler_stdout_path": None, "scheduler_stderr_path": None, "scheduler_job_id": None, "scheduler_job_name": None, "failure_reason": None, "evidence": None}
 
     def _claim_attempt(self, spec: ScientificExecutionSpec, attempt_number: int) -> dict[str, Any] | None:
         with self.state_store.transaction():
@@ -515,6 +572,15 @@ class TrackedScientificJobExecutor:
 
     def _submit(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any]) -> ScientificJobStatus:
         self._validate_attempt_spec(spec, attempt)
+        transfer = attempt.get("checkpoint_transfer")
+        if transfer is not None:
+            if spec.checkpoint_filename is None:
+                raise StateError("unexpected checkpoint transfer")
+            checkpoint = safe_job_path(
+                Path(attempt["attempt_directory"]), spec.checkpoint_filename, error_type=StateError
+            )
+            if checkpoint.is_symlink() or not checkpoint.is_file() or sha256_file(checkpoint) != transfer["sha256"]:
+                raise StateError("transferred checkpoint changed before submission")
         try:
             result = self.scheduler.submit_script(attempt["script_path"], resources=spec.resources, job_name=attempt["job_name"], stdout_path=Path(attempt["stdout_path"]), stderr_path=Path(attempt["stderr_path"]), cwd=Path(attempt["attempt_directory"]))
         except SchedulerError as exc:
@@ -574,7 +640,7 @@ class TrackedScientificJobExecutor:
                 if not isinstance(evidence, ScientificJobEvidence):
                     raise ConfigurationError("Output verifier must return ScientificJobEvidence")
                 _verify_evidence(spec.job, Path(attempt["attempt_directory"]), evidence)
-            except (ArtifactError, ConfigurationError, StateError, ValueError, TypeError, KeyError, UnicodeError, OSError) as exc:
+            except (ArtifactError, ConfigurationError, MlipError, StateError, ValueError, TypeError, KeyError, UnicodeError, OSError) as exc:
                 return self._record_failure(spec, attempt, state, f"invalid_output: {exc}", result, record)
             return self._commit_transition(spec, attempt, "completed", scheduler_state=state, scheduler_result=result, scheduler_record=record, evidence=evidence)
         return self._record_failure(spec, attempt, state, _failure_reason(state, record), result, record)

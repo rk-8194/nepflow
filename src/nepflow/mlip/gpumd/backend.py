@@ -127,12 +127,6 @@ def _last_frame(path: Path) -> Atoms:
 def _input_atoms(request: StaticPredictionRequest, replicates: tuple[int, int, int]) -> Atoms:
     """Build the exact replicated model input once, before materialization."""
 
-    expected = (
-        request.expected_species,
-        request.expected_positions_angstrom,
-        request.expected_cell_angstrom,
-        request.expected_pbc,
-    )
     if (
         request.expected_species is not None
         and request.expected_positions_angstrom is not None

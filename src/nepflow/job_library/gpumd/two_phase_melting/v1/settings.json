@@ -1,7 +1,7 @@
 {
   "schema_version": "nepflow.two_phase_melting_settings.v1",
   "algorithm_version": "nepflow.two_phase_melting_algorithm.v1",
-  "timestep_fs": 0.001,
+  "timestep_fs": 1.0,
   "equilibration_steps": 20000,
   "production_steps": 100000,
   "sample_stride": 100,
