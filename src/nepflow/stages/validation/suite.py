@@ -191,22 +191,50 @@ class ValidationSuiteCoordinator:
             payload.update(
                 {
                     "property_policy_version": self.target_set.policy_version,
-                    "property_source": self._target_set_metadata(),
+                    "property_preparation_version": self.target_set.preparation_version,
                 }
             )
         existing = self._events("validation_suite")
         if existing:
-            if existing[0].get("payload") != payload:
+            stored = existing[0].get("payload")
+            if not isinstance(stored, Mapping):
+                raise StateError("validation suite specification is malformed")
+            planned = dict(stored)
+            # Existing #229 plans recorded provenance inside property_source.
+            # Preserve that original ledger event and compare its scientific
+            # fields only; do not mutate the historical record.
+            if "property_source" in planned:
+                source = planned.pop("property_source")
+                if not isinstance(source, Mapping):
+                    raise StateError("validation suite source provenance is malformed")
+                planned["property_preparation_version"] = source.get("preparation_version")
+                if planned.get("property_policy_version") != source.get("policy_version"):
+                    raise StateError("validation suite source policy differs from its plan")
+            if planned != payload:
                 raise StateError("validation suite specification identity changed")
-            return
-        self._append("validation_suite", "planned", payload)
-        self.state_store.upsert_validation_run(
-            ValidationRunRecord(
-                identity=self.static_orchestrator.validation_run,
-                metadata=payload,
-            ),
-            status="pending",
-        )
+        else:
+            self._append("validation_suite", "planned", payload)
+            self.state_store.upsert_validation_run(
+                ValidationRunRecord(
+                    identity=self.static_orchestrator.validation_run,
+                    metadata=payload,
+                ),
+                status="pending",
+            )
+
+        # Provenance is audit evidence, not another scientific identity.
+        # The deterministic _append event ID makes an unchanged source
+        # idempotent and preserves distinct sources without overwriting them.
+        source = self._target_set_metadata()
+        if source is not None:
+            self._append(
+                "validation_target_source",
+                "resolved",
+                {
+                    "target_set_id": payload["target_set_id"],
+                    **source,
+                },
+            )
 
     def _ensure_property_plans(self) -> None:
         if self.target_set is None:

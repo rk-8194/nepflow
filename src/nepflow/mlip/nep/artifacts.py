@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from ase.data import atomic_numbers
+
 from nepflow.domain.identities import ArtifactIdentity, ModelRunIdentity
 from nepflow.domain.models import ModelArtifactMetadata, ModelRunRecord
 from nepflow.errors import ArtifactError
@@ -41,20 +43,31 @@ def parse_nep_cutoff_angstrom(nep_path: Path) -> float:
 
 
 def parse_nep_types(nep_path: Path) -> tuple[str, ...]:
-    """Read the element types declared by an authoritative NEP artifact."""
+    """Read ordered element types from the trained NEP4 energy-potential header."""
 
-    for line in Path(nep_path).read_text(encoding="utf-8").splitlines():
-        values = line.split("#", 1)[0].split()
-        if values and values[0].lower() == "type" and len(values) >= 3:
-            try:
-                count = int(values[1])
-            except ValueError as exc:
-                raise NepArtifactError(f"Invalid NEP type declaration in {nep_path}") from exc
-            elements = tuple(values[2:])
-            if count != len(elements) or len(set(elements)) != count:
-                raise NepArtifactError(f"Invalid NEP type declaration in {nep_path}")
-            return elements
-    raise NepArtifactError(f"Could not find NEP element types in {nep_path}")
+    path = Path(nep_path)
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            header = stream.readline().split()
+    except (OSError, UnicodeError) as exc:
+        raise NepArtifactError(f"Could not read NEP potential header: {path}") from exc
+    if len(header) < 3:
+        raise NepArtifactError(f"Invalid NEP potential header in {path}")
+    if header[0] not in {"nep4", "nep4_zbl"}:
+        raise NepArtifactError(f"Unsupported NEP energy-potential header {header[0]!r} in {path}")
+    try:
+        count = int(header[1])
+    except ValueError as exc:
+        raise NepArtifactError(f"Invalid NEP element count in {path}") from exc
+    elements = tuple(header[2:])
+    if (
+        count <= 0
+        or count != len(elements)
+        or len(set(elements)) != count
+        or any(atomic_numbers.get(symbol, 0) <= 0 for symbol in elements)
+    ):
+        raise NepArtifactError(f"Invalid NEP element declaration in {path}")
+    return elements
 
 
 def _now() -> str:

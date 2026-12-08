@@ -103,9 +103,9 @@ def prepare_cubic_seed(
         if package_version is not None:
             library_versions[metadata_key] = package_version
             atoms.info[metadata_key] = package_version
-    # The helper is also applied to the final repeated cell so the artifact
-    # itself, rather than only the conventional parent, carries the cutoff proof.
-    calculate_cell_replicates_for_cutoff(atoms.cell.array, cutoff)
+    # The actual prepared cell must already satisfy the cutoff thickness.
+    if calculate_cell_replicates_for_cutoff(atoms.cell.array, cutoff) != (1, 1, 1):
+        raise StateError("Generated validation cell violates cutoff requirements")
     key = sha256_canonical_json(
         {
             "version": SEED_PREPARATION_VERSION,
