@@ -41,6 +41,7 @@ from .reconciliation import (
 from .resolution import ResolvedModelDataset, resolve_model_dataset
 from .stage import ValidationStage, ValidationStageResult
 from .suite import PropertyEvaluationRecord, ValidationSuiteCoordinator, ValidationSuiteResult
+from .target_csv import TargetRow, load_target_rows
 from .targets import (
     ResolvedPropertyTarget,
     ResolvedPropertyTargetSet,
@@ -76,6 +77,8 @@ __all__ = [
     "calculate_cell_replicates_for_cutoff",
     "cell_perpendicular_heights_angstrom",
     "prepare_validation_cases",
+    "TargetRow",
+    "load_target_rows",
     "resolve_model_dataset",
     "ResolvedPropertyTarget",
     "ResolvedPropertyTargetSet",
