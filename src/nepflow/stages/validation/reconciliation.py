@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence, cast
 
 from nepflow.domain.identities import ValidationRunIdentity
 from nepflow.domain.models import ModelRunRecord, ValidationRunRecord
@@ -136,7 +136,9 @@ def _manifest_job(case: ValidationCaseSpec) -> MaterializedJob:
         or job.definition_sha256 != case.protocol_sha256
         or job.model_run_id != case.model_run_id
     ):
-        raise StateError(f"Scientific job manifest identity does not match validation case {case.case_id}")
+        raise StateError(
+            f"Scientific job manifest identity does not match validation case {case.case_id}"
+        )
     verify_materialized_job(job)
     return job
 
@@ -194,7 +196,9 @@ class ValidationReconciliationOrchestrator:
         if any(case.scientific_job_run_id is None for case in cases):
             raise StateError("validation reconciliation requires materialized scientific jobs")
         if not callable(getattr(state_store, "append_event", None)):
-            raise TypeError("ValidationReconciliationOrchestrator requires an event-capable StateStore")
+            raise TypeError(
+                "ValidationReconciliationOrchestrator requires an event-capable StateStore"
+            )
 
         self.validation_run = validation_run
         self.model = model
@@ -208,6 +212,7 @@ class ValidationReconciliationOrchestrator:
         self.job_name_prefix = job_name_prefix
         self.site_prologue = tuple(site_prologue)
         self.executor = TrackedScientificJobExecutor(scheduler=scheduler, state_store=state_store)
+        self._prediction_holders: dict[str, dict[str, StaticPrediction]] = {}
         self._ensure_run()
         self._ensure_cases()
 
@@ -217,7 +222,9 @@ class ValidationReconciliationOrchestrator:
 
     def _events(self, entity_type: str, entity_id: str | None = None) -> list[dict[str, Any]]:
         rows = self.state_store.list_events(entity_type=entity_type, entity_id=entity_id)
-        if not isinstance(rows, (list, tuple)) or not all(isinstance(item, Mapping) for item in rows):
+        if not isinstance(rows, (list, tuple)) or not all(
+            isinstance(item, Mapping) for item in rows
+        ):
             raise StateError("StateStore returned malformed validation events")
         return [dict(item) for item in rows]
 
@@ -347,7 +354,11 @@ class ValidationReconciliationOrchestrator:
             ),
             status=status,
             started_at=datetime.now(timezone.utc).isoformat(),
-            completed_at=(datetime.now(timezone.utc).isoformat() if status in {"completed", "failed"} else None),
+            completed_at=(
+                datetime.now(timezone.utc).isoformat()
+                if status in {"completed", "failed"}
+                else None
+            ),
         )
 
     def _spec(self, case: ValidationCaseSpec) -> ScientificExecutionSpec:
@@ -364,7 +375,9 @@ class ValidationReconciliationOrchestrator:
 
     def _verifier(
         self, case: ValidationCaseSpec
-    ) -> tuple[Callable[[MaterializedJob, Path], ScientificJobEvidence], dict[str, StaticPrediction]]:
+    ) -> tuple[
+        Callable[[MaterializedJob, Path], ScientificJobEvidence], dict[str, StaticPrediction]
+    ]:
         predictions: dict[str, StaticPrediction] = {}
 
         def verify(job: MaterializedJob, attempt_directory: Path) -> ScientificJobEvidence:
@@ -375,7 +388,10 @@ class ValidationReconciliationOrchestrator:
             if not callable(parser):
                 raise StateError("Validation backend must expose parse_prediction")
             try:
-                prediction = parser(case.static_prediction_request(self.model), output_path)
+                prediction = cast(
+                    StaticPrediction,
+                    parser(case.static_prediction_request(self.model), output_path),
+                )
             except Exception as exc:
                 raise StateError(f"GPUMD output validation failed: {exc}") from exc
             if not isinstance(prediction, StaticPrediction):
@@ -397,6 +413,57 @@ class ValidationReconciliationOrchestrator:
 
         return verify, predictions
 
+    def prepared_scientific_jobs(
+        self,
+    ) -> tuple[
+        tuple[ScientificExecutionSpec, ...],
+        dict[str, Callable[[MaterializedJob, Path], ScientificJobEvidence]],
+    ]:
+        """Expose the already-defined static jobs to the validation suite."""
+
+        specs: list[ScientificExecutionSpec] = []
+        verifiers: dict[str, Callable[[MaterializedJob, Path], ScientificJobEvidence]] = {}
+        for case in self._cases:
+            verifier, holder = self._verifier(case)
+            if case.scientific_job_run_id is None:
+                raise StateError(f"Validation case is not bound: {case.case_id}")
+            specs.append(self._spec(case))
+            verifiers[case.scientific_job_run_id] = verifier
+            self._prediction_holders[case.case_id] = holder
+        return tuple(specs), verifiers
+
+    def project_scientific_statuses(
+        self, statuses: Mapping[str, ScientificJobStatus]
+    ) -> ValidationReconciliationResult:
+        """Project shared-executor statuses into the existing static case ledger."""
+
+        projected: list[ValidationExecutionRecord] = []
+        for case in self._cases:
+            if case.scientific_job_run_id is None:
+                raise StateError(f"Validation case is not bound: {case.case_id}")
+            status = statuses[case.scientific_job_run_id]
+            holder = self._prediction_holders.setdefault(case.case_id, {})
+            prediction = holder.get(case.case_id)
+            if status.status == "completed" and prediction is None:
+                output_path = safe_job_path(
+                    status.attempt_directory, "out.xyz", error_type=StateError
+                )
+                parser = getattr(self.backend, "parse_prediction", None)
+                if not callable(parser):
+                    raise StateError("Validation backend must implement parse_prediction")
+                prediction = cast(
+                    StaticPrediction,
+                    parser(case.static_prediction_request(self.model), output_path),
+                )
+            projected.append(self._project(case, status, prediction))
+        result = ValidationReconciliationResult(
+            self.validation_run_id,
+            self._derived_status(projected),
+            tuple(projected),
+        )
+        self._save_run_status(result.status)
+        return result
+
     def _project(
         self,
         case: ValidationCaseSpec,
@@ -405,7 +472,9 @@ class ValidationReconciliationOrchestrator:
     ) -> ValidationExecutionRecord:
         current = next(record for record in self.cases() if record.case_id == case.case_id)
         validation_status = "failed" if status.status == "submission_uncertain" else status.status
-        reason = status.failure_reason or ("scientific execution failed" if validation_status == "failed" else None)
+        reason = status.failure_reason or (
+            "scientific execution failed" if validation_status == "failed" else None
+        )
         updated = ValidationExecutionRecord(
             validation_run_id=self.validation_run_id,
             case=case,
@@ -436,7 +505,9 @@ class ValidationReconciliationOrchestrator:
         prediction = predictions.get(case.case_id)
         if status.status == "completed" and prediction is None:
             output_path = safe_job_path(status.attempt_directory, "out.xyz", error_type=StateError)
-            prediction = self.backend.parse_prediction(case.static_prediction_request(self.model), output_path)
+            prediction = self.backend.parse_prediction(
+                case.static_prediction_request(self.model), output_path
+            )
         return self._project(case, status, prediction)
 
     # Compatibility entry points retained for callers that inspected the old
@@ -450,7 +521,10 @@ class ValidationReconciliationOrchestrator:
     def _derived_status(self, records: Sequence[ValidationExecutionRecord]) -> str:
         if all(record.status == "completed" for record in records):
             return "completed"
-        if any(record.status in _ACTIVE or record.status in {"prepared", "retryable_failed"} for record in records):
+        if any(
+            record.status in _ACTIVE or record.status in {"prepared", "retryable_failed"}
+            for record in records
+        ):
             return "running"
         return "failed"
 
@@ -483,7 +557,9 @@ class ValidationReconciliationOrchestrator:
             else:
                 raise StateError(f"Unknown scientific execution status: {status.status}")
             reconciled.append(projected)
-        result = ValidationReconciliationResult(self.validation_run_id, self._derived_status(reconciled), tuple(reconciled))
+        result = ValidationReconciliationResult(
+            self.validation_run_id, self._derived_status(reconciled), tuple(reconciled)
+        )
         self._save_run_status(result.status)
         return result
 
@@ -512,7 +588,9 @@ class ValidationReconciliationOrchestrator:
             self._project(case, status, holders[case.case_id].get(case.case_id))
             for case, status in zip(self._cases, statuses)
         )
-        result = ValidationReconciliationResult(self.validation_run_id, self._derived_status(projected), projected)
+        result = ValidationReconciliationResult(
+            self.validation_run_id, self._derived_status(projected), projected
+        )
         self._save_run_status(result.status)
         return result
 

@@ -7,6 +7,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from nepflow.domain.properties import PropertyObservation, PropertyTarget
 from nepflow.domain.units import (
     VIRIAL_CONVENTION_POSITIVE_COMPRESSION,
     VIRIAL_TENSOR_CONVENTION_CARTESIAN_3X3,
@@ -134,6 +135,69 @@ class ValidationMetrics:
             "virial_mae": self.virial_mae,
             "virial_rmse": self.virial_rmse,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class PropertyResidual:
+    property_id: str
+    quantity: str
+    observed: float
+    reference: float
+    unit: str
+    tolerance: float
+    signed_residual: float
+    normalized_residual: float
+    within_tolerance: bool
+    hard_gate: bool
+    gate_max_abs: float | None
+    gate_passed: bool | None
+    weight: float
+    family_id: str
+
+
+def compare_property(target: PropertyTarget, observation: PropertyObservation) -> PropertyResidual:
+    """Compare one verified observation with its independent target policy."""
+
+    if observation.property_id != target.property_id:
+        raise ValidationError("property observation ID does not match its target")
+    if observation.quantity != target.quantity:
+        raise ValidationError("property observation quantity does not match its target")
+    if observation.protocol_key != target.protocol.key:
+        raise ValidationError("property observation protocol does not match its target")
+    if observation.unit != target.reference_unit:
+        raise ValidationError("property observation unit does not match its target")
+    observed = float(observation.value)
+    reference = float(target.reference_value)
+    tolerance = float(target.tolerance)
+    if not np.isfinite(observed) or not np.isfinite(reference):
+        raise ValidationError("property comparison values must be finite")
+    if not np.isfinite(tolerance) or tolerance <= 0.0:
+        raise ValidationError("property comparison tolerance must be positive and finite")
+    signed = observed - reference
+    normalized = signed / tolerance
+    gate_max_abs = target.gate_max_abs
+    if not target.hard_gate:
+        gate_passed = None
+    elif gate_max_abs is None:
+        raise ValidationError("hard-gated property target must define gate_max_abs")
+    else:
+        gate_passed = abs(signed) <= float(gate_max_abs)
+    return PropertyResidual(
+        property_id=target.property_id,
+        quantity=target.quantity,
+        observed=observed,
+        reference=reference,
+        unit=target.reference_unit,
+        tolerance=tolerance,
+        signed_residual=signed,
+        normalized_residual=normalized,
+        within_tolerance=abs(normalized) <= 1.0,
+        hard_gate=target.hard_gate,
+        gate_max_abs=gate_max_abs,
+        gate_passed=gate_passed,
+        weight=target.weight,
+        family_id=target.family_id,
+    )
 
 
 def pair_prediction(
@@ -282,9 +346,11 @@ calculate_validation_metrics = calculate_metrics
 
 __all__ = [
     "PairedValidationCase",
+    "PropertyResidual",
     "ValidationMetrics",
     "calculate_metrics",
     "calculate_validation_metrics",
     "pair_prediction",
     "pair_prediction_to_reference",
+    "compare_property",
 ]

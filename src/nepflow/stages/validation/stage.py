@@ -8,15 +8,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from nepflow.domain.identities import ValidationRunIdentity
+from nepflow.domain.identities import ArtifactIdentity, ValidationRunIdentity
+from nepflow.domain.models import ValidationArtifactMetadata, ValidationRunRecord
 from nepflow.errors import StateError
 from nepflow.hpc.resources import JobResources, load_site_environment_prologue
 from nepflow.hpc.scheduler import Scheduler
+from nepflow.hpc.scientific_jobs import TrackedScientificJobExecutor
+from nepflow.job_library import JobKey, JobRegistry
 from nepflow.mlip.gpumd import GpumdBackend
 from nepflow.mlip.simulation import StaticPrediction, StaticPredictionBackend
 from nepflow.workflow import StageContext, StageRunResult, StageRunState, WorkflowStage
 
-from .metrics import ValidationMetrics, calculate_metrics, pair_prediction
+from .evaluators import PropertyEvaluatorRegistry
+from .metrics import ValidationMetrics
 from .preparation import prepare_validation_cases
 from .protocols import ValidationPreparation
 from .reconciliation import (
@@ -24,7 +28,10 @@ from .reconciliation import (
     ValidationReconciliationResult,
     latest_verified_attempt_directory,
 )
+from .reports import write_suite_report
 from .resolution import resolve_model_dataset
+from .suite import ValidationSuiteCoordinator, ValidationSuiteResult
+from .targets import resolve_property_target_set
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +42,15 @@ class ValidationStageResult:
     execution: ValidationReconciliationResult
     metrics: ValidationMetrics | None = None
     stage: WorkflowStage = WorkflowStage.VALIDATE
+    suite: ValidationSuiteResult | None = None
 
     def as_workflow_result(self) -> StageRunResult:
-        failed = self.execution.any_failed
-        complete = self.execution.all_successful and self.metrics is not None
+        if self.suite is not None:
+            failed = self.suite.execution_status == "failed"
+            complete = self.suite.execution_status == "completed"
+        else:
+            failed = self.execution.any_failed
+            complete = self.execution.all_successful and self.metrics is not None
         return StageRunResult(
             stage=self.stage,
             status=(
@@ -51,11 +63,11 @@ class ValidationStageResult:
             advanced_to=WorkflowStage.COMPLETED if complete else None,
             completed=complete,
             message=(
-                "Validation reconciliation failed"
+                "Validation suite failed"
                 if failed
-                else "Validation reconciliation and metrics complete"
+                else "Validation suite complete"
                 if complete
-                else "Validation reconciliation pending"
+                else "Validation suite pending"
             ),
         )
 
@@ -74,6 +86,8 @@ class ValidationStage:
         backend: StaticPredictionBackend | Any | None = None,
         scheduler: Scheduler | None = None,
         orchestrator: ValidationReconciliationOrchestrator | None = None,
+        executor: TrackedScientificJobExecutor | None = None,
+        evaluators: PropertyEvaluatorRegistry | None = None,
         max_concurrent: int | None = None,
         max_attempts: int = 1,
     ) -> None:
@@ -85,6 +99,8 @@ class ValidationStage:
         self.backend = backend
         self.scheduler = scheduler
         self.orchestrator = orchestrator
+        self.executor = executor
+        self.evaluators = evaluators
         self.max_concurrent = max_concurrent
         self.max_attempts = max_attempts
 
@@ -192,35 +208,49 @@ class ValidationStage:
             state_store=state_store,
             backend=backend,
         )
+        config = None if active is None else active.config
+        registry = JobRegistry()
+        target_set = (
+            None
+            if config is None or getattr(config, "validation", None) is None
+            else resolve_property_target_set(project_dir, config.validation, registry)
+        )
+        raw_command = getattr(backend, "command", ("gpumd",))
+        command = (
+            tuple(shlex.split(raw_command)) if isinstance(raw_command, str) else tuple(raw_command)
+        )
+        protocol_hashes = {
+            preparation.protocol_key: preparation.protocol_sha256,
+        }
+        if target_set is not None:
+            for target in target_set.targets:
+                protocol_hashes[target.protocol_key.canonical] = target.protocol_sha256
+                if target.target.quantity.startswith("elastic_"):
+                    relaxation_key = JobKey("gpumd", "equilibrium_lattice", "v1")
+                    protocol_hashes[relaxation_key.canonical] = registry.definition_hash(
+                        relaxation_key
+                    )
+        validation_run = ValidationRunIdentity(
+            resolved.model_run_id,
+            resolved.dataset_id,
+            {
+                "suite_schema": "nepflow.validation_suite.v1",
+                "target_set_id": None if target_set is None else target_set.target_set_id,
+                "static_case_ids": [case.case_id for case in preparation.cases],
+                "backend_command": list(command),
+                "protocol_hashes": dict(sorted(protocol_hashes.items())),
+            },
+        )
         if self.orchestrator is not None:
             orchestrator = self.orchestrator
+            if orchestrator.validation_run_id != validation_run.validation_run_id:
+                raise StateError(
+                    "static orchestrator identity differs from validation suite identity"
+                )
         else:
             scheduler = self.scheduler
             if scheduler is None:
                 raise StateError("ValidationStage requires an injected scheduler for execution")
-            raw_command = getattr(backend, "command", ("gpumd",))
-            command = (
-                tuple(shlex.split(raw_command))
-                if isinstance(raw_command, str)
-                else tuple(raw_command)
-            )
-            validation_run = ValidationRunIdentity(
-                resolved.model_run_id,
-                resolved.dataset_id,
-                {
-                    "backend_command": list(command),
-                    "case_schema": preparation.schema_version,
-                    "protocol_key": preparation.protocol_key,
-                    "protocol_sha256": preparation.protocol_sha256,
-                    "case_bindings": [
-                        {
-                            "case_id": case.case_id,
-                            "scientific_job_run_id": case.scientific_job_run_id,
-                        }
-                        for case in preparation.cases
-                    ],
-                },
-            )
             orchestrator = ValidationReconciliationOrchestrator(
                 validation_run=validation_run,
                 model=resolved.model_run,
@@ -230,48 +260,103 @@ class ValidationStage:
                 backend=backend,
                 max_concurrent=self.max_concurrent or self._max_concurrent(active),
                 max_attempts=self.max_attempts,
-                resources=self._resources(active),
+                resources=self._resources(active) or JobResources(),
                 job_name_prefix=f"nf_validation_{active.project_name}_" if active else None,
                 site_prologue=(
                     load_site_environment_prologue(project_dir) if active is not None else ()
                 ),
             )
         self.orchestrator = orchestrator
-        persistent = False
-        poll_interval = 0
-        slurm_deadline = None
-        if active is not None:
-            config = active.config
-            persistent = bool(
-                not active.local_mode
-                and config is not None
-                and getattr(config.slurm, "enabled", False)
+        executor = self.executor or orchestrator.executor
+        if self.evaluators is None:
+            from nepflow.mlip.gpumd.property_evaluators import (
+                default_gpumd_property_evaluators,
             )
-            if config is not None:
-                poll_interval = int(config.slurm.poll_interval)
-            slurm_deadline = active.slurm_deadline
+
+            evaluators = PropertyEvaluatorRegistry(
+                default_gpumd_property_evaluators(
+                    backend=backend,
+                    registry=registry,
+                    resources=self._resources(active) or JobResources(),
+                    site_prologue=(
+                        load_site_environment_prologue(project_dir) if active is not None else ()
+                    ),
+                    max_attempts=self.max_attempts,
+                )
+            )
+        else:
+            evaluators = self.evaluators
+        suite_coordinator = ValidationSuiteCoordinator(
+            model=resolved.model_run,
+            static_preparation=preparation,
+            target_set=target_set,
+            static_orchestrator=orchestrator,
+            executor=executor,
+            evaluators=evaluators,
+            state_store=state_store,
+            max_concurrent=self.max_concurrent or self._max_concurrent(active),
+        )
+        persistent = bool(
+            active is not None
+            and not active.local_mode
+            and config is not None
+            and getattr(config.slurm, "enabled", False)
+        )
+        poll_interval = 0 if config is None else int(config.slurm.poll_interval)
+        slurm_deadline = None if active is None else active.slurm_deadline
         if persistent:
-            execution = orchestrator.reconcile_until_terminal(
+            suite = suite_coordinator.reconcile_until_terminal(
                 poll_interval_seconds=poll_interval,
                 slurm_deadline=slurm_deadline,
             )
         else:
-            execution = orchestrator.reconcile_once()
-        metrics = None
-        if execution.all_successful:
-            predictions = tuple(
-                record.prediction for record in execution.cases if record.prediction is not None
-            )
-            if len(predictions) != len(execution.cases):
-                predictions = self.parse_completed(preparation, active)
-            metrics = calculate_metrics(
-                tuple(
-                    pair_prediction(case, prediction)
-                    for case, prediction in zip(preparation.cases, predictions)
+            suite = suite_coordinator.reconcile_once()
+        execution = suite_coordinator.last_static_execution
+        if execution is None:
+            raise StateError("validation suite did not project static execution")
+        metrics = suite.static_metrics
+        if metrics is not None:
+            self._persist_metrics(state_store, execution.validation_run_id, metrics)
+        report_directory = (
+            project_dir / "validation" / resolved.model_run_id / suite.validation_run_id
+        )
+        report_path, csv_path = write_suite_report(suite, report_directory)
+        thresholds = {
+            record.property_id: (
+                None
+                if target_set is None
+                else next(
+                    target.target.gate_max_abs
+                    for target in target_set.targets
+                    if target.target.property_id == record.property_id
                 )
             )
-            self._persist_metrics(state_store, execution.validation_run_id, metrics)
-        return ValidationStageResult(preparation, execution, metrics)
+            for record in suite.property_records
+        }
+        artifact = ValidationArtifactMetadata(
+            report=ArtifactIdentity.from_file("validation_suite_report", report_path),
+            metrics=None if metrics is None else metrics.to_dict(),
+            thresholds=thresholds,
+            passed=suite.scientific_passed,
+        )
+        state_store.upsert_validation_run(
+            ValidationRunRecord(
+                identity=validation_run,
+                artifact=artifact,
+                metadata={
+                    "suite": suite.to_dict(),
+                    "report_path": str(report_path),
+                    "csv_path": str(csv_path),
+                },
+            ),
+            status=suite.execution_status,
+        )
+        return ValidationStageResult(
+            preparation=preparation,
+            execution=execution,
+            metrics=metrics,
+            suite=suite,
+        )
 
     @staticmethod
     def _max_concurrent(context: StageContext | None) -> int:
@@ -290,7 +375,7 @@ class ValidationStage:
                 continue
             recorder(
                 validation_run_id,
-                name,
+                f"static:{name}",
                 metric_name=name,
                 observed_value=float(value),
                 passed=None,

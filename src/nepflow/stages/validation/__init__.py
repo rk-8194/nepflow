@@ -1,10 +1,18 @@
 """Canonical validation identity, case, and backend preparation boundary."""
 
+from .evaluators import (
+    PreparedPropertyJob,
+    PropertyEvaluator,
+    PropertyEvaluatorRegistry,
+    PropertyPreparation,
+)
 from .metrics import (
     PairedValidationCase,
+    PropertyResidual,
     ValidationMetrics,
     calculate_metrics,
     calculate_validation_metrics,
+    compare_property,
     pair_prediction,
     pair_prediction_to_reference,
 )
@@ -31,13 +39,14 @@ from .reconciliation import (
     ValidationReconciliationResult,
 )
 from .resolution import ResolvedModelDataset, resolve_model_dataset
+from .stage import ValidationStage, ValidationStageResult
+from .suite import PropertyEvaluationRecord, ValidationSuiteCoordinator, ValidationSuiteResult
 from .targets import (
     ResolvedPropertyTarget,
     ResolvedPropertyTargetSet,
     load_property_target_set,
     resolve_property_target_set,
 )
-from .stage import ValidationStage, ValidationStageResult
 
 __all__ = [
     "VALIDATION_CASE_SCHEMA",
@@ -51,6 +60,8 @@ __all__ = [
     "ValidationStageResult",
     "PairedValidationCase",
     "ValidationMetrics",
+    "PropertyResidual",
+    "compare_property",
     "calculate_metrics",
     "calculate_validation_metrics",
     "pair_prediction",
@@ -70,4 +81,11 @@ __all__ = [
     "ResolvedPropertyTargetSet",
     "load_property_target_set",
     "resolve_property_target_set",
+    "PreparedPropertyJob",
+    "PropertyEvaluator",
+    "PropertyEvaluatorRegistry",
+    "PropertyPreparation",
+    "PropertyEvaluationRecord",
+    "ValidationSuiteCoordinator",
+    "ValidationSuiteResult",
 ]

@@ -43,18 +43,21 @@ from nepflow.state.store import StateStore
 from nepflow.workflow.resubmission import SelfResubmitExit
 
 ScientificJobStatusValue = Literal[
-    "prepared", "submitting", "submitted", "running", "completed",
-    "retryable_failed", "failed", "cancelled", "submission_uncertain",
+    "prepared",
+    "submitting",
+    "submitted",
+    "running",
+    "completed",
+    "retryable_failed",
+    "failed",
+    "cancelled",
+    "submission_uncertain",
 ]
 _ACTIVE_STATUSES = frozenset({"submitting", "submitted", "running"})
-_TERMINAL_STATUSES = frozenset(
-    {"completed", "failed", "cancelled", "submission_uncertain"}
-)
+_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "submission_uncertain"})
 _RETRYABLE_SCHEDULER_STATES = frozenset({SchedulerJobState.OOM, SchedulerJobState.TIMEOUT})
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-_SHELL_FRAGMENT = re.compile(
-    r"(?:\$\(|\$\{|`|\$[A-Za-z_][A-Za-z0-9_]*|%[^%]+%|[;&|<>])"
-)
+_SHELL_FRAGMENT = re.compile(r"(?:\$\(|\$\{|`|\$[A-Za-z_][A-Za-z0-9_]*|%[^%]+%|[;&|<>])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,8 +167,15 @@ class ScientificJobStatus:
 
     def __post_init__(self) -> None:
         valid = {
-            "prepared", "submitting", "submitted", "running", "completed",
-            "retryable_failed", "failed", "cancelled", "submission_uncertain",
+            "prepared",
+            "submitting",
+            "submitted",
+            "running",
+            "completed",
+            "retryable_failed",
+            "failed",
+            "cancelled",
+            "submission_uncertain",
         }
         if not isinstance(self.job_run_id, str) or not self.job_run_id.strip():
             raise ConfigurationError("job_run_id must be nonblank")
@@ -277,8 +287,15 @@ class TrackedScientificJobExecutor:
     @staticmethod
     def _status_from_payload(payload: Mapping[str, Any]) -> ScientificJobStatus:
         required = {
-            "job_run_id", "status", "attempt_id", "attempt_number", "job_id",
-            "job_name", "attempt_directory", "failure_reason", "evidence",
+            "job_run_id",
+            "status",
+            "attempt_id",
+            "attempt_number",
+            "job_id",
+            "job_name",
+            "attempt_directory",
+            "failure_reason",
+            "evidence",
         }
         if not required.issubset(payload):
             raise StateError("Persisted scientific job projection is missing required fields")
@@ -302,7 +319,8 @@ class TrackedScientificJobExecutor:
         evidence: ScientificJobEvidence | None = None
         if evidence_payload is not None:
             if not isinstance(evidence_payload, Mapping) or set(evidence_payload) != {
-                "output_sha256", "metadata"
+                "output_sha256",
+                "metadata",
             }:
                 raise StateError("Persisted scientific job evidence is malformed")
             evidence = ScientificJobEvidence(
@@ -348,12 +366,21 @@ class TrackedScientificJobExecutor:
             raise StateError(f"Scientific job attempt ledger is inconsistent: {status.attempt_id}")
         return dict(payload)
 
-    def _validate_registration(self, spec: ScientificExecutionSpec, registration: Mapping[str, Any]) -> None:
+    def _validate_registration(
+        self, spec: ScientificExecutionSpec, registration: Mapping[str, Any]
+    ) -> None:
         expected = _job_registration(spec)
         for field in (
-            "job_run_id", "key", "definition_sha256", "manifest_sha256",
-            "manifest_path", "working_directory", "backend_identity",
-            "model_run_id", "command", "max_attempts",
+            "job_run_id",
+            "key",
+            "definition_sha256",
+            "manifest_sha256",
+            "manifest_path",
+            "working_directory",
+            "backend_identity",
+            "model_run_id",
+            "command",
+            "max_attempts",
             "checkpoint_filename",
         ):
             if registration.get(field) != expected[field]:
@@ -361,10 +388,9 @@ class TrackedScientificJobExecutor:
 
     @staticmethod
     def _validate_attempt_spec(spec: ScientificExecutionSpec, attempt: Mapping[str, Any]) -> None:
-        if (
-            attempt.get("command") != list(spec.command)
-            or attempt.get("resources") != _resource_payload(spec.resources)
-        ):
+        if attempt.get("command") != list(spec.command) or attempt.get(
+            "resources"
+        ) != _resource_payload(spec.resources):
             raise StateError("Active scientific attempt command or resources changed")
         if attempt.get("site_prologue_sha256") != _site_prologue_hash(spec.site_prologue):
             raise StateError("Active scientific attempt site prologue changed")
@@ -415,8 +441,12 @@ class TrackedScientificJobExecutor:
         with self.state_store.transaction():
             if self._events("scientific_job", spec.job.job_run_id):
                 return self._current_status(spec.job.job_run_id)
-            self._append_in_transaction("scientific_job_attempt", attempt["attempt_id"], "prepared", attempt)
-            self._append_in_transaction("scientific_job", spec.job.job_run_id, "registered", registration)
+            self._append_in_transaction(
+                "scientific_job_attempt", attempt["attempt_id"], "prepared", attempt
+            )
+            self._append_in_transaction(
+                "scientific_job", spec.job.job_run_id, "registered", registration
+            )
         return self._status_from_payload(registration)
 
     def ensure(self, spec: ScientificExecutionSpec) -> ScientificJobStatus:
@@ -441,14 +471,63 @@ class TrackedScientificJobExecutor:
             _verify_evidence(spec.job, status.attempt_directory, status.evidence)
         return status
 
-    def _project_payload(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], status: ScientificJobStatusValue, failure_reason: str | None, evidence: ScientificJobEvidence | None) -> dict[str, Any]:
-        return {"job_run_id": spec.job.job_run_id, "key": spec.job.key.canonical, "definition_sha256": spec.job.definition_sha256, "manifest_sha256": spec.job.manifest_sha256, "manifest_path": str(spec.job.manifest_path.resolve()), "working_directory": str(spec.job.working_directory.resolve()), "backend_identity": spec.job.backend_identity, "model_run_id": spec.job.model_run_id, "command": list(spec.command), "max_attempts": spec.max_attempts, "checkpoint_filename": spec.checkpoint_filename, "status": status, "attempt_id": attempt["attempt_id"], "attempt_number": attempt["attempt_number"], "job_id": attempt.get("job_id"), "job_name": attempt["job_name"], "attempt_directory": attempt["attempt_directory"], "failure_reason": failure_reason, "evidence": None if evidence is None else {"output_sha256": dict(evidence.output_sha256), "metadata": dict(evidence.metadata)}}
+    def _project_payload(
+        self,
+        spec: ScientificExecutionSpec,
+        attempt: Mapping[str, Any],
+        status: ScientificJobStatusValue,
+        failure_reason: str | None,
+        evidence: ScientificJobEvidence | None,
+    ) -> dict[str, Any]:
+        return {
+            "job_run_id": spec.job.job_run_id,
+            "key": spec.job.key.canonical,
+            "definition_sha256": spec.job.definition_sha256,
+            "manifest_sha256": spec.job.manifest_sha256,
+            "manifest_path": str(spec.job.manifest_path.resolve()),
+            "working_directory": str(spec.job.working_directory.resolve()),
+            "backend_identity": spec.job.backend_identity,
+            "model_run_id": spec.job.model_run_id,
+            "command": list(spec.command),
+            "max_attempts": spec.max_attempts,
+            "checkpoint_filename": spec.checkpoint_filename,
+            "status": status,
+            "attempt_id": attempt["attempt_id"],
+            "attempt_number": attempt["attempt_number"],
+            "job_id": attempt.get("job_id"),
+            "job_name": attempt["job_name"],
+            "attempt_directory": attempt["attempt_directory"],
+            "failure_reason": failure_reason,
+            "evidence": None
+            if evidence is None
+            else {
+                "output_sha256": dict(evidence.output_sha256),
+                "metadata": dict(evidence.metadata),
+            },
+        }
 
-    def _commit_transition(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], status: ScientificJobStatusValue, *, failure_reason: str | None = None, evidence: ScientificJobEvidence | None = None, scheduler_state: SchedulerJobState | None = None, scheduler_result: ReconciledJobResult | None = None, scheduler_record: SlurmJobRecord | None = None, scheduler_source: str | None = None, job_id: str | None = None) -> ScientificJobStatus:
+    def _commit_transition(
+        self,
+        spec: ScientificExecutionSpec,
+        attempt: Mapping[str, Any],
+        status: ScientificJobStatusValue,
+        *,
+        failure_reason: str | None = None,
+        evidence: ScientificJobEvidence | None = None,
+        scheduler_state: SchedulerJobState | None = None,
+        scheduler_result: ReconciledJobResult | None = None,
+        scheduler_record: SlurmJobRecord | None = None,
+        scheduler_source: str | None = None,
+        job_id: str | None = None,
+    ) -> ScientificJobStatus:
         with self.state_store.transaction():
             current = self._current_status(spec.job.job_run_id)
             current_attempt = self._current_attempt(spec.job.job_run_id)
-            if current.attempt_id != attempt.get("attempt_id") or current_attempt is None or current_attempt.get("status") != current.status:
+            if (
+                current.attempt_id != attempt.get("attempt_id")
+                or current_attempt is None
+                or current_attempt.get("status") != current.status
+            ):
                 raise StateError("Scientific job transition lost its claim")
             next_attempt = dict(current_attempt)
             next_attempt["status"] = status
@@ -464,22 +543,49 @@ class TrackedScientificJobExecutor:
                 next_attempt["scheduler_source"] = scheduler_source
                 next_attempt["scheduler_job_id"] = next_attempt.get("job_id")
                 next_attempt["scheduler_job_name"] = next_attempt.get("job_name")
-            record = scheduler_record or (scheduler_result.job if scheduler_result is not None else None)
+            record = scheduler_record or (
+                scheduler_result.job if scheduler_result is not None else None
+            )
             if record is not None:
-                next_attempt.update({"scheduler_raw_state": record.raw_state, "scheduler_reason": record.reason, "scheduler_exit_code": record.exit_code, "scheduler_stdout_path": None if record.stdout_path is None else str(record.stdout_path), "scheduler_stderr_path": None if record.stderr_path is None else str(record.stderr_path)})
+                next_attempt.update(
+                    {
+                        "scheduler_raw_state": record.raw_state,
+                        "scheduler_reason": record.reason,
+                        "scheduler_exit_code": record.exit_code,
+                        "scheduler_stdout_path": None
+                        if record.stdout_path is None
+                        else str(record.stdout_path),
+                        "scheduler_stderr_path": None
+                        if record.stderr_path is None
+                        else str(record.stderr_path),
+                    }
+                )
             next_attempt["failure_reason"] = failure_reason
             if evidence is not None:
-                next_attempt["evidence"] = {"output_sha256": dict(evidence.output_sha256), "metadata": dict(evidence.metadata)}
+                next_attempt["evidence"] = {
+                    "output_sha256": dict(evidence.output_sha256),
+                    "metadata": dict(evidence.metadata),
+                }
             projection = self._project_payload(spec, next_attempt, status, failure_reason, evidence)
-            self._append_in_transaction("scientific_job_attempt", str(next_attempt["attempt_id"]), status, next_attempt)
+            self._append_in_transaction(
+                "scientific_job_attempt", str(next_attempt["attempt_id"]), status, next_attempt
+            )
             self._append_in_transaction("scientific_job", spec.job.job_run_id, status, projection)
         return self._status_from_payload(projection)
 
-    def _prepare_attempt(self, spec: ScientificExecutionSpec, attempt_number: int) -> dict[str, Any]:
+    def _prepare_attempt(
+        self, spec: ScientificExecutionSpec, attempt_number: int
+    ) -> dict[str, Any]:
         root = spec.job.working_directory
-        attempt_directory = safe_job_path(root, f"attempts/attempt_{attempt_number:04d}", error_type=StateError)
-        if attempt_directory.exists() and (attempt_directory.is_symlink() or not attempt_directory.is_dir()):
-            raise StateError(f"Scientific attempt directory is not a directory: {attempt_directory}")
+        attempt_directory = safe_job_path(
+            root, f"attempts/attempt_{attempt_number:04d}", error_type=StateError
+        )
+        if attempt_directory.exists() and (
+            attempt_directory.is_symlink() or not attempt_directory.is_dir()
+        ):
+            raise StateError(
+                f"Scientific attempt directory is not a directory: {attempt_directory}"
+            )
         attempt_directory.mkdir(parents=True, exist_ok=True)
         manifest = _manifest_files(spec.job)
         expected = set(manifest) | {"run_scientific_job.sh"}
@@ -507,7 +613,11 @@ class TrackedScientificJobExecutor:
                         attempt_directory, spec.checkpoint_filename, error_type=StateError
                     )
                     if target.exists() or target.is_symlink():
-                        if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+                        if (
+                            target.is_symlink()
+                            or not target.is_file()
+                            or target.read_bytes() != data
+                        ):
                             raise StateError("retry checkpoint conflicts with its previous attempt")
                     else:
                         atomic_write_bytes(target, data)
@@ -525,52 +635,104 @@ class TrackedScientificJobExecutor:
                 raise StateError("checkpoint destination lacks an authoritative source")
         unexpected = _regular_files(attempt_directory) - expected
         if unexpected:
-            raise StateError(f"Scientific attempt directory contains unexpected files: {sorted(unexpected)!r}")
+            raise StateError(
+                f"Scientific attempt directory contains unexpected files: {sorted(unexpected)!r}"
+            )
         for relative_path, expected_hash in manifest.items():
             source = safe_job_path(root, relative_path, error_type=StateError)
             target = safe_job_path(attempt_directory, relative_path, error_type=StateError)
             if not source.is_file() or source.is_symlink() or sha256_file(source) != expected_hash:
                 raise StateError(f"Scientific job input changed before submission: {source}")
             data = source.read_bytes()
-            if target.exists() and (target.is_symlink() or not target.is_file() or target.read_bytes() != data):
+            if target.exists() and (
+                target.is_symlink() or not target.is_file() or target.read_bytes() != data
+            ):
                 raise StateError(f"Attempt input conflicts with immutable job input: {target}")
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_bytes(target, data)
             if sha256_file(target) != expected_hash:
                 raise StateError(f"Attempt input failed hash verification: {target}")
-        script_path = safe_job_path(attempt_directory, "run_scientific_job.sh", error_type=StateError)
+        script_path = safe_job_path(
+            attempt_directory, "run_scientific_job.sh", error_type=StateError
+        )
         stdout_path = safe_job_path(attempt_directory, "stdout.log", error_type=StateError)
         stderr_path = safe_job_path(attempt_directory, "stderr.log", error_type=StateError)
         body = "set -euo pipefail\nexec " + " ".join(shlex.quote(token) for token in spec.command)
         script_content = render_shell_script(body, site_prologue=spec.site_prologue)
-        if script_path.exists() and (script_path.is_symlink() or not script_path.is_file() or script_path.read_text(encoding="utf-8") != script_content):
+        if script_path.exists() and (
+            script_path.is_symlink()
+            or not script_path.is_file()
+            or script_path.read_text(encoding="utf-8") != script_content
+        ):
             raise StateError(f"Scientific attempt script changed: {script_path}")
         if not script_path.exists():
             atomic_write_text(script_path, script_content, encoding="utf-8")
         try:
             script_path.chmod(0o755)
         except OSError as exc:
-            raise StateError(f"Could not make scientific worker script executable: {script_path}") from exc
+            raise StateError(
+                f"Could not make scientific worker script executable: {script_path}"
+            ) from exc
         script_hash = sha256_file(script_path)
         if script_hash is None:
             raise StateError(f"Scientific attempt script cannot be hashed: {script_path}")
-        return {"job_run_id": spec.job.job_run_id, "attempt_id": _attempt_id(spec.job.job_run_id, attempt_number), "attempt_number": attempt_number, "status": "submitting", "job_id": None, "job_name": _job_name(spec.job.job_run_id, attempt_number), "attempt_directory": str(attempt_directory.resolve()), "script_path": str(script_path.resolve()), "script_sha256": script_hash, "stdout_path": str(stdout_path.resolve()), "stderr_path": str(stderr_path.resolve()), "resources": _resource_payload(spec.resources), "site_prologue_sha256": _site_prologue_hash(spec.site_prologue), "site_prologue": list(spec.site_prologue), "command": list(spec.command), "manifest_sha256": spec.job.manifest_sha256, "checkpoint_transfer": checkpoint_transfer, "scheduler_state": None, "scheduler_source": None, "scheduler_raw_state": None, "scheduler_reason": None, "scheduler_exit_code": None, "scheduler_stdout_path": None, "scheduler_stderr_path": None, "scheduler_job_id": None, "scheduler_job_name": None, "failure_reason": None, "evidence": None}
+        return {
+            "job_run_id": spec.job.job_run_id,
+            "attempt_id": _attempt_id(spec.job.job_run_id, attempt_number),
+            "attempt_number": attempt_number,
+            "status": "submitting",
+            "job_id": None,
+            "job_name": _job_name(spec.job.job_run_id, attempt_number),
+            "attempt_directory": str(attempt_directory.resolve()),
+            "script_path": str(script_path.resolve()),
+            "script_sha256": script_hash,
+            "stdout_path": str(stdout_path.resolve()),
+            "stderr_path": str(stderr_path.resolve()),
+            "resources": _resource_payload(spec.resources),
+            "site_prologue_sha256": _site_prologue_hash(spec.site_prologue),
+            "site_prologue": list(spec.site_prologue),
+            "command": list(spec.command),
+            "manifest_sha256": spec.job.manifest_sha256,
+            "checkpoint_transfer": checkpoint_transfer,
+            "scheduler_state": None,
+            "scheduler_source": None,
+            "scheduler_raw_state": None,
+            "scheduler_reason": None,
+            "scheduler_exit_code": None,
+            "scheduler_stdout_path": None,
+            "scheduler_stderr_path": None,
+            "scheduler_job_id": None,
+            "scheduler_job_name": None,
+            "failure_reason": None,
+            "evidence": None,
+        }
 
-    def _claim_attempt(self, spec: ScientificExecutionSpec, attempt_number: int) -> dict[str, Any] | None:
+    def _claim_attempt(
+        self, spec: ScientificExecutionSpec, attempt_number: int
+    ) -> dict[str, Any] | None:
         with self.state_store.transaction():
             current = self._current_status(spec.job.job_run_id)
             if current.status in _ACTIVE_STATUSES:
                 return None
-            if current.status not in {"prepared", "retryable_failed"} or current.attempt_number + 1 != attempt_number:
+            if (
+                current.status not in {"prepared", "retryable_failed"}
+                or current.attempt_number + 1 != attempt_number
+            ):
                 raise StateError(f"Scientific job cannot claim attempt from {current.status}")
             attempt = self._prepare_attempt(spec, attempt_number)
-            self._append_in_transaction("scientific_job_attempt", attempt["attempt_id"], "submitting", attempt)
+            self._append_in_transaction(
+                "scientific_job_attempt", attempt["attempt_id"], "submitting", attempt
+            )
             projection = self._project_payload(spec, attempt, "submitting", None, None)
-            self._append_in_transaction("scientific_job", spec.job.job_run_id, "submitting", projection)
+            self._append_in_transaction(
+                "scientific_job", spec.job.job_run_id, "submitting", projection
+            )
             return attempt
 
-    def _submit(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any]) -> ScientificJobStatus:
+    def _submit(
+        self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any]
+    ) -> ScientificJobStatus:
         self._validate_attempt_spec(spec, attempt)
         transfer = attempt.get("checkpoint_transfer")
         if transfer is not None:
@@ -579,32 +741,64 @@ class TrackedScientificJobExecutor:
             checkpoint = safe_job_path(
                 Path(attempt["attempt_directory"]), spec.checkpoint_filename, error_type=StateError
             )
-            if checkpoint.is_symlink() or not checkpoint.is_file() or sha256_file(checkpoint) != transfer["sha256"]:
+            if (
+                checkpoint.is_symlink()
+                or not checkpoint.is_file()
+                or sha256_file(checkpoint) != transfer["sha256"]
+            ):
                 raise StateError("transferred checkpoint changed before submission")
         try:
-            result = self.scheduler.submit_script(attempt["script_path"], resources=spec.resources, job_name=attempt["job_name"], stdout_path=Path(attempt["stdout_path"]), stderr_path=Path(attempt["stderr_path"]), cwd=Path(attempt["attempt_directory"]))
+            result = self.scheduler.submit_script(
+                attempt["script_path"],
+                resources=spec.resources,
+                job_name=attempt["job_name"],
+                stdout_path=Path(attempt["stdout_path"]),
+                stderr_path=Path(attempt["stderr_path"]),
+                cwd=Path(attempt["attempt_directory"]),
+            )
         except SchedulerError as exc:
-            self._commit_transition(spec, attempt, "submitting", failure_reason=f"scheduler_submission_failed: {exc}")
+            self._commit_transition(
+                spec, attempt, "submitting", failure_reason=f"scheduler_submission_failed: {exc}"
+            )
             raise
-        if not isinstance(result, SubmissionResult) or not isinstance(result.job_id, str) or not result.job_id.strip():
+        if (
+            not isinstance(result, SubmissionResult)
+            or not isinstance(result.job_id, str)
+            or not result.job_id.strip()
+        ):
             reason = "scheduler_submission_returned_invalid_job_id"
             self._commit_transition(spec, attempt, "submitting", failure_reason=reason)
             raise StateError(reason)
-        return self._commit_transition(spec, attempt, "submitted", job_id=result.job_id, scheduler_state=SchedulerJobState.PENDING)
+        return self._commit_transition(
+            spec,
+            attempt,
+            "submitted",
+            job_id=result.job_id,
+            scheduler_state=SchedulerJobState.PENDING,
+        )
 
-    def _uncertain(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], reason: str) -> None:
+    def _uncertain(
+        self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], reason: str
+    ) -> None:
         self._commit_transition(spec, attempt, "submission_uncertain", failure_reason=reason)
 
     def _find_active_submission(self, job_name: str) -> SlurmJobRecord | None:
         result = self.scheduler.list_active_jobs(name_prefix=job_name)
-        if not isinstance(result, QueueQueryResult) or not all(isinstance(job, SlurmJobRecord) for job in result.jobs):
+        if not isinstance(result, QueueQueryResult) or not all(
+            isinstance(job, SlurmJobRecord) for job in result.jobs
+        ):
             raise StateError("Scheduler returned malformed active-job query evidence")
         matches = [job for job in result.jobs if job.active and job.name == job_name]
         if len(matches) > 1:
             raise StateError("Duplicate active scheduler jobs match scientific attempt name")
         return matches[0] if matches else None
 
-    def _reconcile_recorded(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], verify_outputs: Callable[[MaterializedJob, Path], ScientificJobEvidence]) -> ScientificJobStatus:
+    def _reconcile_recorded(
+        self,
+        spec: ScientificExecutionSpec,
+        attempt: Mapping[str, Any],
+        verify_outputs: Callable[[MaterializedJob, Path], ScientificJobEvidence],
+    ) -> ScientificJobStatus:
         job_id = attempt.get("job_id")
         if not isinstance(job_id, str) or not job_id.strip():
             try:
@@ -617,7 +811,15 @@ class TrackedScientificJobExecutor:
                 reason = "submission_result_unavailable_after_scheduler_submission_window"
                 self._uncertain(spec, attempt, reason)
                 raise StateError(reason)
-            return self._commit_transition(spec, attempt, "submitted", job_id=recovered.job_id, scheduler_state=recovered.state, scheduler_record=recovered, scheduler_source="queue_recovery")
+            return self._commit_transition(
+                spec,
+                attempt,
+                "submitted",
+                job_id=recovered.job_id,
+                scheduler_state=recovered.state,
+                scheduler_record=recovered,
+                scheduler_source="queue_recovery",
+            )
         try:
             result = self.scheduler.reconcile(job_id)
         except SchedulerError as exc:
@@ -631,26 +833,90 @@ class TrackedScientificJobExecutor:
             self._uncertain(spec, attempt, reason)
             raise StateError(reason)
         if state is SchedulerJobState.PENDING:
-            return self._commit_transition(spec, attempt, "submitted", scheduler_state=state, scheduler_result=result, scheduler_record=record)
+            return self._commit_transition(
+                spec,
+                attempt,
+                "submitted",
+                scheduler_state=state,
+                scheduler_result=result,
+                scheduler_record=record,
+            )
         if state is SchedulerJobState.RUNNING:
-            return self._commit_transition(spec, attempt, "running", scheduler_state=state, scheduler_result=result, scheduler_record=record)
+            return self._commit_transition(
+                spec,
+                attempt,
+                "running",
+                scheduler_state=state,
+                scheduler_result=result,
+                scheduler_record=record,
+            )
         if state is SchedulerJobState.COMPLETED and record.exit_code == 0:
             try:
                 evidence = verify_outputs(spec.job, Path(attempt["attempt_directory"]))
                 if not isinstance(evidence, ScientificJobEvidence):
                     raise ConfigurationError("Output verifier must return ScientificJobEvidence")
                 _verify_evidence(spec.job, Path(attempt["attempt_directory"]), evidence)
-            except (ArtifactError, ConfigurationError, MlipError, StateError, ValueError, TypeError, KeyError, UnicodeError, OSError) as exc:
-                return self._record_failure(spec, attempt, state, f"invalid_output: {exc}", result, record)
-            return self._commit_transition(spec, attempt, "completed", scheduler_state=state, scheduler_result=result, scheduler_record=record, evidence=evidence)
-        return self._record_failure(spec, attempt, state, _failure_reason(state, record), result, record)
+            except (
+                ArtifactError,
+                ConfigurationError,
+                MlipError,
+                StateError,
+                ValueError,
+                TypeError,
+                KeyError,
+                UnicodeError,
+                OSError,
+            ) as exc:
+                return self._record_failure(
+                    spec, attempt, state, f"invalid_output: {exc}", result, record
+                )
+            return self._commit_transition(
+                spec,
+                attempt,
+                "completed",
+                scheduler_state=state,
+                scheduler_result=result,
+                scheduler_record=record,
+                evidence=evidence,
+            )
+        return self._record_failure(
+            spec, attempt, state, _failure_reason(state, record), result, record
+        )
 
-    def _record_failure(self, spec: ScientificExecutionSpec, attempt: Mapping[str, Any], state: SchedulerJobState, reason: str, result: ReconciledJobResult | None, record: SlurmJobRecord | None) -> ScientificJobStatus:
-        retry = state in _RETRYABLE_SCHEDULER_STATES and int(attempt["attempt_number"]) < spec.max_attempts
-        status: ScientificJobStatusValue = "cancelled" if state is SchedulerJobState.CANCELLED else ("retryable_failed" if retry else "failed")
-        return self._commit_transition(spec, attempt, status, failure_reason=reason, scheduler_state=state, scheduler_result=result, scheduler_record=record)
+    def _record_failure(
+        self,
+        spec: ScientificExecutionSpec,
+        attempt: Mapping[str, Any],
+        state: SchedulerJobState,
+        reason: str,
+        result: ReconciledJobResult | None,
+        record: SlurmJobRecord | None,
+    ) -> ScientificJobStatus:
+        retry = (
+            state in _RETRYABLE_SCHEDULER_STATES
+            and int(attempt["attempt_number"]) < spec.max_attempts
+        )
+        status: ScientificJobStatusValue = (
+            "cancelled"
+            if state is SchedulerJobState.CANCELLED
+            else ("retryable_failed" if retry else "failed")
+        )
+        return self._commit_transition(
+            spec,
+            attempt,
+            status,
+            failure_reason=reason,
+            scheduler_state=state,
+            scheduler_result=result,
+            scheduler_record=record,
+        )
 
-    def reconcile_once(self, spec: ScientificExecutionSpec, *, verify_outputs: Callable[[MaterializedJob, Path], ScientificJobEvidence]) -> ScientificJobStatus:
+    def reconcile_once(
+        self,
+        spec: ScientificExecutionSpec,
+        *,
+        verify_outputs: Callable[[MaterializedJob, Path], ScientificJobEvidence],
+    ) -> ScientificJobStatus:
         status = self.ensure(spec)
         if status.status == "submission_uncertain":
             raise StateError("Scientific job submission remains uncertain")
@@ -671,12 +937,89 @@ class TrackedScientificJobExecutor:
             return self._reconcile_recorded(spec, current, verify_outputs)
         return self._submit(spec, claimed)
 
-    def reconcile_until_terminal(self, specs: Sequence[ScientificExecutionSpec], *, verifiers: Mapping[str, Callable[[MaterializedJob, Path], ScientificJobEvidence]], max_concurrent: int, poll_interval_seconds: int, slurm_deadline: float | None, clock: Callable[[], float] = time.time, sleeper: Callable[[float], None] = time.sleep) -> tuple[ScientificJobStatus, ...]:
-        if isinstance(max_concurrent, bool) or not isinstance(max_concurrent, int) or max_concurrent < 1:
+    def reconcile_many_once(
+        self,
+        specs: Sequence[ScientificExecutionSpec],
+        *,
+        verifiers: Mapping[str, Callable[[MaterializedJob, Path], ScientificJobEvidence]],
+        max_concurrent: int,
+    ) -> tuple[ScientificJobStatus, ...]:
+        """Advance a bounded batch using the shared scheduler authority once."""
+
+        if (
+            isinstance(max_concurrent, bool)
+            or not isinstance(max_concurrent, int)
+            or max_concurrent < 1
+        ):
             raise ConfigurationError("max_concurrent must be a positive integer")
-        if isinstance(poll_interval_seconds, bool) or not isinstance(poll_interval_seconds, int) or poll_interval_seconds < 0:
+        ordered = tuple(specs)
+        if len({spec.job.job_run_id for spec in ordered}) != len(ordered):
+            raise ConfigurationError("reconciliation specs must have unique job_run_id values")
+        for spec in ordered:
+            if not callable(verifiers.get(spec.job.job_run_id)):
+                raise ConfigurationError(f"Missing output verifier for {spec.job.job_run_id}")
+        statuses = {spec.job.job_run_id: self.ensure(spec) for spec in ordered}
+        if any(status.status == "submission_uncertain" for status in statuses.values()):
+            raise StateError("Scientific job submission remains uncertain")
+        for spec in ordered:
+            status = statuses[spec.job.job_run_id]
+            if status.status in _ACTIVE_STATUSES:
+                statuses[spec.job.job_run_id] = self.reconcile_once(
+                    spec, verify_outputs=verifiers[spec.job.job_run_id]
+                )
+        queue = self.scheduler.list_active_jobs(name_prefix="nf_sci_")
+        if not isinstance(queue, QueueQueryResult) or not all(
+            isinstance(job, SlurmJobRecord) for job in queue.jobs
+        ):
+            raise StateError("Scheduler returned malformed active scientific-job query evidence")
+        active_count = len(
+            {job.name for job in queue.jobs if job.active and isinstance(job.name, str)}
+        )
+        active_count = max(
+            active_count,
+            sum(status.status in _ACTIVE_STATUSES for status in statuses.values()),
+        )
+        for spec in ordered:
+            if active_count >= max_concurrent:
+                break
+            status = statuses[spec.job.job_run_id]
+            if status.status not in {"prepared", "retryable_failed"}:
+                continue
+            statuses[spec.job.job_run_id] = self.reconcile_once(
+                spec, verify_outputs=verifiers[spec.job.job_run_id]
+            )
+            if statuses[spec.job.job_run_id].status in _ACTIVE_STATUSES:
+                active_count += 1
+        return tuple(statuses[spec.job.job_run_id] for spec in ordered)
+
+    def reconcile_until_terminal(
+        self,
+        specs: Sequence[ScientificExecutionSpec],
+        *,
+        verifiers: Mapping[str, Callable[[MaterializedJob, Path], ScientificJobEvidence]],
+        max_concurrent: int,
+        poll_interval_seconds: int,
+        slurm_deadline: float | None,
+        clock: Callable[[], float] = time.time,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> tuple[ScientificJobStatus, ...]:
+        if (
+            isinstance(max_concurrent, bool)
+            or not isinstance(max_concurrent, int)
+            or max_concurrent < 1
+        ):
+            raise ConfigurationError("max_concurrent must be a positive integer")
+        if (
+            isinstance(poll_interval_seconds, bool)
+            or not isinstance(poll_interval_seconds, int)
+            or poll_interval_seconds < 0
+        ):
             raise ConfigurationError("poll_interval_seconds must be a nonnegative integer")
-        if slurm_deadline is not None and (isinstance(slurm_deadline, bool) or not isinstance(slurm_deadline, (int, float)) or not math.isfinite(slurm_deadline)):
+        if slurm_deadline is not None and (
+            isinstance(slurm_deadline, bool)
+            or not isinstance(slurm_deadline, (int, float))
+            or not math.isfinite(slurm_deadline)
+        ):
             raise ConfigurationError("slurm_deadline must be finite or None")
         ordered = tuple(specs)
         if len({spec.job.job_run_id for spec in ordered}) != len(ordered):
@@ -686,42 +1029,38 @@ class TrackedScientificJobExecutor:
                 raise ConfigurationError(f"Missing output verifier for {spec.job.job_run_id}")
         previous: tuple[tuple[str, str, str | None], ...] | None = None
         while True:
-            statuses = {spec.job.job_run_id: self.ensure(spec) for spec in ordered}
-            if any(status.status == "submission_uncertain" for status in statuses.values()):
-                raise StateError("Scientific job submission remains uncertain")
-            for spec in ordered:
-                if statuses[spec.job.job_run_id].status in _ACTIVE_STATUSES:
-                    statuses[spec.job.job_run_id] = self.reconcile_once(spec, verify_outputs=verifiers[spec.job.job_run_id])
-            queue = self.scheduler.list_active_jobs(name_prefix="nf_sci_")
-            if not isinstance(queue, QueueQueryResult) or not all(isinstance(job, SlurmJobRecord) for job in queue.jobs):
-                raise StateError("Scheduler returned malformed active scientific-job query evidence")
-            active_count = len({job.name for job in queue.jobs if job.active and isinstance(job.name, str)})
-            active_count = max(active_count, sum(status.status in _ACTIVE_STATUSES for status in statuses.values()))
-            for spec in ordered:
-                if active_count >= max_concurrent:
-                    break
-                status = statuses[spec.job.job_run_id]
-                if status.status not in {"prepared", "retryable_failed"}:
-                    continue
-                if slurm_deadline is not None and clock() >= slurm_deadline:
-                    raise SelfResubmitExit("SLURM walltime deadline reached before scientific job submission")
-                statuses[spec.job.job_run_id] = self.reconcile_once(spec, verify_outputs=verifiers[spec.job.job_run_id])
-                if statuses[spec.job.job_run_id].status in _ACTIVE_STATUSES:
-                    active_count += 1
+            if slurm_deadline is not None and clock() >= slurm_deadline:
+                raise SelfResubmitExit(
+                    "SLURM walltime deadline reached before scientific reconciliation"
+                )
+            statuses = {
+                status.job_run_id: status
+                for status in self.reconcile_many_once(
+                    ordered, verifiers=verifiers, max_concurrent=max_concurrent
+                )
+            }
             final = tuple(statuses[spec.job.job_run_id] for spec in ordered)
             if any(status.status == "submission_uncertain" for status in final):
                 raise StateError("Scientific job submission remains uncertain")
             if all(status.status in _TERMINAL_STATUSES for status in final):
                 return final
             if slurm_deadline is not None and clock() >= slurm_deadline:
-                raise SelfResubmitExit("SLURM walltime deadline reached during scientific job reconciliation")
+                raise SelfResubmitExit(
+                    "SLURM walltime deadline reached during scientific job reconciliation"
+                )
             snapshot = tuple((status.job_run_id, status.status, status.job_id) for status in final)
             if poll_interval_seconds == 0 and snapshot == previous:
-                raise StateError("Scientific job scheduler made no progress with zero polling interval")
+                raise StateError(
+                    "Scientific job scheduler made no progress with zero polling interval"
+                )
             if poll_interval_seconds > 0:
-                remaining = math.inf if slurm_deadline is None else max(0.0, slurm_deadline - clock())
+                remaining = (
+                    math.inf if slurm_deadline is None else max(0.0, slurm_deadline - clock())
+                )
                 if remaining <= 0:
-                    raise SelfResubmitExit("SLURM walltime deadline reached during scientific job reconciliation")
+                    raise SelfResubmitExit(
+                        "SLURM walltime deadline reached during scientific job reconciliation"
+                    )
                 sleeper(min(float(poll_interval_seconds), remaining))
             previous = snapshot
 
@@ -729,9 +1068,12 @@ class TrackedScientificJobExecutor:
 def _manifest_files(job: MaterializedJob) -> dict[str, str]:
     try:
         import json
+
         payload = json.loads(Path(job.manifest_path).read_text(encoding="utf-8"))
         files = payload["files"]
-        if not isinstance(files, dict) or not all(isinstance(path, str) and isinstance(value, str) for path, value in files.items()):
+        if not isinstance(files, dict) or not all(
+            isinstance(path, str) and isinstance(value, str) for path, value in files.items()
+        ):
             raise KeyError
         return dict(files)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
@@ -752,12 +1094,18 @@ def _regular_files(root: Path) -> set[str]:
     return files
 
 
-def _validate_reconciled(result: object, expected_job_id: str, expected_name: str) -> SlurmJobRecord:
+def _validate_reconciled(
+    result: object, expected_job_id: str, expected_name: str
+) -> SlurmJobRecord:
     if not isinstance(result, ReconciledJobResult) or not isinstance(result.job, SlurmJobRecord):
         raise StateError("Scheduler returned an untyped reconciliation result")
     if result.job_id != expected_job_id or result.job.job_id != expected_job_id:
         raise StateError("Scheduler reconciliation job ID does not match persisted attempt")
-    if not isinstance(result.source, str) or not result.source.strip() or result.job.name != expected_name:
+    if (
+        not isinstance(result.source, str)
+        or not result.source.strip()
+        or result.job.name != expected_name
+    ):
         raise StateError("Scheduler reconciliation identity does not match persisted attempt")
     if not isinstance(result.job.state, SchedulerJobState):
         raise StateError("Scheduler returned an invalid job state")
@@ -773,12 +1121,16 @@ def _failure_reason(state: SchedulerJobState, record: SlurmJobRecord) -> str:
     return detail
 
 
-def _verify_evidence(job: MaterializedJob, attempt_directory: Path, evidence: ScientificJobEvidence) -> None:
+def _verify_evidence(
+    job: MaterializedJob, attempt_directory: Path, evidence: ScientificJobEvidence
+) -> None:
     declared = {item.name: item for item in job.expected_outputs}
     unknown = set(evidence.output_sha256) - set(declared)
     if unknown:
         raise ArtifactError(f"Output verifier reported unknown outputs: {sorted(unknown)!r}")
-    missing = {name for name, item in declared.items() if item.required} - set(evidence.output_sha256)
+    missing = {name for name, item in declared.items() if item.required} - set(
+        evidence.output_sha256
+    )
     if missing:
         raise ArtifactError(f"Output verifier omitted required outputs: {sorted(missing)!r}")
     for name, expected_hash in evidence.output_sha256.items():
@@ -792,4 +1144,9 @@ def _verify_evidence(job: MaterializedJob, attempt_directory: Path, evidence: Sc
             raise ArtifactError(f"Required scientific output is empty: {output}")
 
 
-__all__ = ["ScientificExecutionSpec", "ScientificJobEvidence", "ScientificJobStatus", "TrackedScientificJobExecutor"]
+__all__ = [
+    "ScientificExecutionSpec",
+    "ScientificJobEvidence",
+    "ScientificJobStatus",
+    "TrackedScientificJobExecutor",
+]
