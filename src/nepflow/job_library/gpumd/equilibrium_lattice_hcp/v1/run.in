@@ -1,0 +1,6 @@
+potential nep.txt
+minimize fire 1e-5 20000 1 0
+ensemble nve
+time_step 0
+dump_xyz 1 relaxed.xyz precision double force potential virial
+run 1

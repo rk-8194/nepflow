@@ -1,0 +1,17 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "equilibrium_lattice_hcp",
+  "version": "v1",
+  "kind": "template",
+  "templates": [],
+  "resources": ["run.in", "analysis.json"],
+  "inputs": [
+    {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true}
+  ],
+  "outputs": [
+    {"name": "relaxed_xyz", "relative_path": "relaxed.xyz", "required": true}
+  ],
+  "parameters": []
+}

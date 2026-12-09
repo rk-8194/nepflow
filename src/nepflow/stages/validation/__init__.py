@@ -40,10 +40,13 @@ from .reconciliation import (
 )
 from .resolution import ResolvedModelDataset, resolve_model_dataset
 from .seed_preparation import (
+    HCP_SEED_PREPARATION_VERSION,
     SEED_PREPARATION_VERSION,
     PreparedSeed,
     conventional_cubic_seed,
+    conventional_hcp_seed,
     prepare_cubic_seed,
+    prepare_hcp_seed,
 )
 from .seeds import SelectedSeed, select_validation_seeds
 from .stage import ValidationStage, ValidationStageResult
@@ -88,9 +91,12 @@ __all__ = [
     "SelectedSeed",
     "select_validation_seeds",
     "PreparedSeed",
+    "HCP_SEED_PREPARATION_VERSION",
     "SEED_PREPARATION_VERSION",
     "conventional_cubic_seed",
+    "conventional_hcp_seed",
     "prepare_cubic_seed",
+    "prepare_hcp_seed",
     "resolve_model_dataset",
     "ResolvedPropertyTarget",
     "ResolvedPropertyTargetSet",

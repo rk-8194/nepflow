@@ -1,4 +1,9 @@
-"""GPUMD zero-temperature, zero-pressure lattice-relaxation adapter."""
+"""GPUMD zero-temperature, zero-pressure lattice-relaxation adapter.
+
+HCP uses an orthorhombic parent and measured symmetry postconditions because
+hydrostatic-only relaxation cannot determine independent basal and axial
+lattice parameters.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from ase import Atoms
 from ase.io import read as ase_read
+from pymatgen.io.ase import AseAtomsAdaptor
+from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from nepflow.domain.identities import canonical_structure_text
 from nepflow.domain.models import ModelRunRecord
@@ -36,8 +43,19 @@ if TYPE_CHECKING:
 
 
 _KEY = JobKey("gpumd", "equilibrium_lattice", "v1")
+_HCP_KEY = JobKey("gpumd", "equilibrium_lattice_hcp", "v1")
 _LATTICE_QUANTITIES = {"lattice_a": 0, "lattice_b": 1, "lattice_c": 2}
 _SHA256_LENGTH = 64
+
+
+def relaxation_key_for_phase(phase: str) -> JobKey:
+    """Return the versioned equilibrium-relaxation protocol for a phase."""
+
+    if phase in {"bcc", "fcc"}:
+        return _KEY
+    if phase == "hcp":
+        return _HCP_KEY
+    raise ConfigurationError(f"unsupported equilibrium phase: {phase}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,11 +234,12 @@ def prepare_relaxation_job(
     atoms = _read_structure(structure_path, "lattice structure")
     cell, _volume = _validate_structure(atoms, label="lattice structure")
     phase, repeats = _reference_metadata(atoms)
-    settings = loads(registry.resource_bytes(_KEY, "analysis.json").decode("utf-8"))
-    _validate_cubic_cell(cell, float(settings["symmetry_tolerance"]), phase, repeats)
+    key = relaxation_key_for_phase(phase)
+    settings = loads(registry.resource_bytes(key, "analysis.json").decode("utf-8"))
+    tolerance = float(settings["symmetry_tolerance"])
+    _conventional_lengths(cell, repeats, phase, tolerance)
     potential_path, potential_sha256 = _model_potential(model)
     _validate_cutoff(cell, potential_path)
-    key = _KEY
     if registry.resolve(key).key != key:
         raise ConfigurationError(
             "equilibrium lattice protocol registry returned the wrong definition"
@@ -228,7 +247,7 @@ def prepare_relaxation_job(
     working_directory = _working_directory(
         structure_path,
         model,
-        "equilibrium_lattice_v1",
+        f"{key.protocol}_{key.version}",
         structure_sha256,
         registry.definition_hash(key),
     )
@@ -373,6 +392,56 @@ def _validate_cubic_cell(
             raise MlipError(f"relaxed {phase} cell angles exceed symmetry_tolerance")
 
 
+def _conventional_lengths(
+    cell: np.ndarray,
+    repeats: tuple[int, int, int],
+    phase: str,
+    tolerance: float,
+) -> tuple[float, float, float]:
+    """Extract conventional lengths from a validated phase-specific cell.
+
+    HCP relaxation uses an orthorhombic four-site parent so GPUMD may vary the
+    basal and axial dimensions independently.  The Cartesian-axis and basal
+    symmetry checks are intentional measured postconditions: a result that
+    changes phase or orientation is not fitted to a reference lattice value.
+    """
+
+    if phase in {"bcc", "fcc"}:
+        _validate_cubic_cell(cell, tolerance, phase, repeats)
+        a, b, c = np.linalg.norm(cell, axis=1) / np.asarray(repeats)
+        return float(a), float(b), float(c)
+    if phase != "hcp":
+        raise MlipError(f"unsupported lattice phase: {phase}")
+    parent = cell / np.asarray(repeats, dtype=float)[:, None]
+    lengths = np.linalg.norm(parent, axis=1)
+    if not np.isfinite(lengths).all() or np.any(lengths <= 0):
+        raise MlipError("invalid hcp orthorhombic cell lengths")
+    # Native elastic tensor axes must remain x,y,z aligned.
+    if not np.allclose(
+        parent,
+        np.diag(lengths),
+        rtol=0.0,
+        atol=tolerance * float(np.min(lengths)),
+    ):
+        raise MlipError("hcp relaxation lost orthorhombic Cartesian axes")
+    a_x, a_y, c = lengths[0], lengths[1] / np.sqrt(3.0), lengths[2]
+    if abs(a_x - a_y) / ((a_x + a_y) / 2.0) > tolerance:
+        raise MlipError("hcp relaxation lost basal symmetry")
+    return float((a_x + a_y) / 2), float((a_x + a_y) / 2), float(c)
+
+
+def _validate_hcp_symmetry(atoms: Atoms, tolerance: float) -> None:
+    """Require the relaxed atomic arrangement to retain space group 194."""
+
+    try:
+        structure = AseAtomsAdaptor.get_structure(atoms.copy())
+        number = SpacegroupAnalyzer(structure, symprec=tolerance).get_space_group_number()
+    except Exception as exc:
+        raise MlipError("could not determine relaxed hcp space-group symmetry") from exc
+    if number != 194:
+        raise MlipError("GPUMD relaxation lost hcp space-group symmetry")
+
+
 def _parse_relaxation(
     job: MaterializedJob,
     attempt_directory: Path,
@@ -380,17 +449,24 @@ def _parse_relaxation(
     model: ModelRunRecord,
     expected_phase: str | None = None,
 ) -> tuple[LatticeMeasurement, tuple[int, int, int]]:
-    if job.key != _KEY or job.model_run_id != model.model_run_id:
+    if job.key not in {_KEY, _HCP_KEY} or job.model_run_id != model.model_run_id:
         raise MlipError("lattice job identity does not match the requested model/protocol")
     verify_materialized_job(job)
     settings = read_json_object(job.working_directory / "analysis.json", error_type=MlipError)
     minimize = (job.working_directory / "run.in").read_text(encoding="utf-8").splitlines()[1]
     force_tolerance = float(minimize.split()[2])
     initial = _read_structure(job.working_directory / "model.xyz", "materialized lattice input")
-    _initial_cell, initial_volume = _validate_structure(initial, label="materialized lattice input")
+    initial_cell, initial_volume = _validate_structure(
+        initial, label="materialized lattice input"
+    )
     phase, repeats = _reference_metadata(initial)
+    expected_key = relaxation_key_for_phase(phase)
+    if job.key != expected_key:
+        raise MlipError("lattice job protocol does not match its materialized phase")
     if expected_phase is not None and phase != expected_phase:
         raise MlipError("lattice target phase differs from materialized structure")
+    symmetry_tolerance = float(settings["symmetry_tolerance"])
+    initial_lengths = _conventional_lengths(initial_cell, repeats, phase, symmetry_tolerance)
     attempt_directory = _require_attempt_directory(Path(attempt_directory))
     relaxed_path = attempt_directory / "relaxed.xyz"
     relaxed = _last_frame(relaxed_path)
@@ -418,10 +494,28 @@ def _parse_relaxation(
     max_displacement = _minimum_image_displacement(initial, relaxed)
     if max_displacement > float(settings["max_atom_displacement_A"]):
         raise MlipError("GPUMD lattice relaxation exceeded max_atom_displacement_A")
-    _validate_cubic_cell(relaxed_cell, float(settings["symmetry_tolerance"]), phase, repeats)
-    conventional_lengths = tuple(
-        float(np.linalg.norm(relaxed_cell[index])) / repeats[index] for index in range(3)
+    conventional_lengths = _conventional_lengths(
+        relaxed_cell, repeats, phase, symmetry_tolerance
     )
+    if phase == "hcp":
+        try:
+            max_linear_contraction_fraction = float(settings["max_linear_contraction_fraction"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MlipError(
+                "HCP relaxation analysis is missing max_linear_contraction_fraction"
+            ) from exc
+        if (
+            not math.isfinite(max_linear_contraction_fraction)
+            or not 0.0 <= max_linear_contraction_fraction < 1.0
+        ):
+            raise MlipError("HCP max_linear_contraction_fraction is invalid")
+        if any(
+            (initial_length - final_length) / initial_length
+            > max_linear_contraction_fraction
+            for initial_length, final_length in zip(initial_lengths, conventional_lengths)
+        ):
+            raise MlipError("GPUMD HCP relaxation exceeded max_linear_contraction_fraction")
+        _validate_hcp_symmetry(relaxed, symmetry_tolerance)
     output_sha256 = sha256_file(relaxed_path, error_type=MlipError)
     if output_sha256 is None:
         raise MlipError("could not hash GPUMD relaxed output")
@@ -461,8 +555,14 @@ def prepare_lattice_job(
 ) -> MaterializedJob:
     """Prepare one lattice target using the shared relaxation identity."""
 
-    if target.protocol_key != _KEY or target.protocol_sha256 != registry.definition_hash(_KEY):
-        raise ConfigurationError("lattice target does not use gpumd:equilibrium_lattice:v1")
+    expected_key = relaxation_key_for_phase(target.target.phase)
+    if (
+        target.protocol_key != expected_key
+        or target.protocol_sha256 != registry.definition_hash(expected_key)
+    ):
+        raise ConfigurationError(
+            f"lattice target does not use {expected_key.canonical}"
+        )
     if target.target.temperature_K != 0.0 or target.target.pressure_GPa != 0.0:
         raise ConfigurationError("equilibrium lattice targets must be at 0 K and 0 GPa")
     if target.target.quantity not in _LATTICE_QUANTITIES:
@@ -491,7 +591,12 @@ def parse_lattice_result(
 ) -> tuple[LatticeMeasurement, PropertyObservation]:
     """Parse a lattice relaxation and attach the exact property observation."""
 
-    if target.protocol_key != _KEY or target.protocol_sha256 != job.definition_sha256:
+    expected_key = relaxation_key_for_phase(target.target.phase)
+    if (
+        target.protocol_key != expected_key
+        or job.key != expected_key
+        or target.protocol_sha256 != job.definition_sha256
+    ):
         raise MlipError("lattice target and materialized job protocol identities differ")
     if target.target.temperature_K != 0.0 or target.target.pressure_GPa != 0.0:
         raise MlipError("equilibrium lattice observations require 0 K and 0 GPa")
@@ -536,4 +641,5 @@ __all__ = [
     "parse_relaxation_result",
     "prepare_lattice_job",
     "prepare_relaxation_job",
+    "relaxation_key_for_phase",
 ]

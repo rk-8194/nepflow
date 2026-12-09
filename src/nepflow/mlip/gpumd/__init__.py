@@ -9,6 +9,7 @@ from .lattice import (
     parse_relaxation_result,
     prepare_lattice_job,
     prepare_relaxation_job,
+    relaxation_key_for_phase,
 )
 from .melting import (
     MeltingDriverResult,
@@ -42,6 +43,7 @@ __all__ = [
     "prepare_elastic_job",
     "prepare_lattice_job",
     "prepare_relaxation_job",
+    "relaxation_key_for_phase",
     "prepare_melting_job",
     "load_melting_protocol",
     "run_two_phase_melting",
