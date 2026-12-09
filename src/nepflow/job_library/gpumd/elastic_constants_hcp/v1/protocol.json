@@ -1,0 +1,17 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "elastic_constants_hcp",
+  "version": "v1",
+  "kind": "template",
+  "templates": [],
+  "resources": ["run.in", "analysis.json"],
+  "inputs": [
+    {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true}
+  ],
+  "outputs": [
+    {"name": "elastic_out", "relative_path": "elastic.out", "required": true}
+  ],
+  "parameters": []
+}

@@ -58,6 +58,12 @@ def relaxation_key_for_phase(phase: str) -> JobKey:
     raise ConfigurationError(f"unsupported equilibrium phase: {phase}")
 
 
+def is_relaxation_key(key: JobKey) -> bool:
+    """Return whether ``key`` identifies a supported equilibrium relaxation."""
+
+    return key in {_KEY, _HCP_KEY}
+
+
 @dataclass(frozen=True, slots=True)
 class LatticeMeasurement:
     """Measured evidence from one completed GPUMD relaxation."""
@@ -449,7 +455,7 @@ def _parse_relaxation(
     model: ModelRunRecord,
     expected_phase: str | None = None,
 ) -> tuple[LatticeMeasurement, tuple[int, int, int]]:
-    if job.key not in {_KEY, _HCP_KEY} or job.model_run_id != model.model_run_id:
+    if not is_relaxation_key(job.key) or job.model_run_id != model.model_run_id:
         raise MlipError("lattice job identity does not match the requested model/protocol")
     verify_materialized_job(job)
     settings = read_json_object(job.working_directory / "analysis.json", error_type=MlipError)
@@ -641,5 +647,6 @@ __all__ = [
     "parse_relaxation_result",
     "prepare_lattice_job",
     "prepare_relaxation_job",
+    "is_relaxation_key",
     "relaxation_key_for_phase",
 ]

@@ -13,18 +13,28 @@ from nepflow.io.hashing import sha256_canonical_json, sha256_file
 from nepflow.io.json import loads
 from nepflow.io.paths import resolve_project_path
 from nepflow.job_library import JobKey, JobRegistry
+from nepflow.mlip.gpumd.lattice import relaxation_key_for_phase
 from nepflow.mlip.nep.artifacts import NepArtifactError, parse_nep_types
 from nepflow.state.store import StateStore
 
 from .property_definitions import (
+    PHASE_AWARE_PROPERTY_POLICY_VERSION,
     PROPERTY_POLICY_VERSION,
     resolve_family_weights,
     resolve_property_definition,
 )
 from .resolution import ResolvedModelDataset
-from .seed_preparation import SEED_PREPARATION_VERSION, prepare_cubic_seed
+from .seed_preparation import (
+    HCP_SEED_PREPARATION_VERSION,
+    SEED_PREPARATION_VERSION,
+    PreparedSeed,
+    prepare_cubic_seed,
+    prepare_hcp_seed,
+)
 from .seeds import select_validation_seeds
 from .target_csv import load_target_rows
+
+PHASE_AWARE_PREPARATION_VERSION = "nepflow.validation_seed_geometry.phase_aware.v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,25 +110,58 @@ def resolve_property_target_set(
         )
 
     seeds = select_validation_seeds(root, project_name, structures_path, state_store, rows)
-    relaxation_key = JobKey("gpumd", "equilibrium_lattice", "v1")
-    relaxation_hash = registry.definition_hash(relaxation_key)
-    settings = loads(registry.resource_bytes(relaxation_key, "analysis.json").decode("utf-8"))
-    try:
-        symmetry_tolerance = float(settings["symmetry_tolerance"])
-        max_volume_change_fraction = float(settings["max_volume_change_fraction"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ConfigurationError("equilibrium lattice analysis settings are incomplete") from exc
-    prepared = {
-        key: prepare_cubic_seed(
-            root,
-            model,
-            seed,
-            relaxation_protocol_sha256=relaxation_hash,
-            symmetry_tolerance=symmetry_tolerance,
-            max_volume_change_fraction=max_volume_change_fraction,
-        )
-        for key, seed in sorted(seeds.items())
-    }
+    prepared: dict[tuple[str, str], PreparedSeed] = {}
+    phase_relaxation_hashes: dict[str, str] = {}
+    phase_preparation_versions: dict[str, str] = {}
+    for seed_key, seed in sorted(seeds.items()):
+        relaxation_key = relaxation_key_for_phase(seed.phase)
+        relaxation_hash = registry.definition_hash(relaxation_key)
+        settings = loads(registry.resource_bytes(relaxation_key, "analysis.json").decode("utf-8"))
+        try:
+            symmetry_tolerance = float(settings["symmetry_tolerance"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ConfigurationError(
+                f"{relaxation_key.canonical} analysis settings are incomplete"
+            ) from exc
+        if seed.phase == "hcp":
+            try:
+                max_linear_contraction_fraction = float(
+                    settings["max_linear_contraction_fraction"]
+                )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ConfigurationError(
+                    f"{relaxation_key.canonical} HCP analysis settings are incomplete"
+                ) from exc
+            geometry = prepare_hcp_seed(
+                root,
+                model,
+                seed,
+                relaxation_protocol_sha256=relaxation_hash,
+                symmetry_tolerance=symmetry_tolerance,
+                max_linear_contraction_fraction=max_linear_contraction_fraction,
+            )
+            preparation_version = HCP_SEED_PREPARATION_VERSION
+        elif seed.phase in {"bcc", "fcc"}:
+            try:
+                max_volume_change_fraction = float(settings["max_volume_change_fraction"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ConfigurationError(
+                    f"{relaxation_key.canonical} cubic analysis settings are incomplete"
+                ) from exc
+            geometry = prepare_cubic_seed(
+                root,
+                model,
+                seed,
+                relaxation_protocol_sha256=relaxation_hash,
+                symmetry_tolerance=symmetry_tolerance,
+                max_volume_change_fraction=max_volume_change_fraction,
+            )
+            preparation_version = SEED_PREPARATION_VERSION
+        else:
+            raise ConfigurationError(f"unsupported validation seed phase: {seed.phase}")
+        prepared[seed_key] = geometry
+        phase_relaxation_hashes[seed.phase] = relaxation_hash
+        phase_preparation_versions[seed.phase] = preparation_version
 
     resolved: list[ResolvedPropertyTarget] = []
     canonical_targets: list[dict[str, Any]] = []
@@ -174,22 +217,43 @@ def resolve_property_target_set(
     target_set = PropertyTargetSet(
         targets=tuple(item.target for item in resolved), family_weights=family_weights
     )
-    target_set_id = "property_targets_" + sha256_canonical_json(
-        {
+    cubic_only = all(row.phase in {"bcc", "fcc"} for row in rows)
+    if cubic_only:
+        policy_version = PROPERTY_POLICY_VERSION
+        relaxation_hashes = set(phase_relaxation_hashes.values())
+        if len(relaxation_hashes) != 1:
+            raise ConfigurationError(
+                "cubic validation phases resolved different relaxation protocols"
+            )
+        target_set_payload = {
             "schema_version": "nepflow.pure_element_target_set.v1",
             "policy_version": PROPERTY_POLICY_VERSION,
             "preparation_version": SEED_PREPARATION_VERSION,
-            "relaxation_protocol_sha256": relaxation_hash,
+            "relaxation_protocol_sha256": next(iter(relaxation_hashes)),
             "family_weights": family_weights,
             "targets": canonical_targets,
         }
-    )
+        preparation_version = SEED_PREPARATION_VERSION
+    else:
+        policy_version = PHASE_AWARE_PROPERTY_POLICY_VERSION
+        target_set_payload = {
+            "schema_version": "nepflow.pure_element_target_set.v2",
+            "policy_version": policy_version,
+            "phase_relaxation_protocol_sha256": dict(sorted(phase_relaxation_hashes.items())),
+            "phase_preparation_versions": dict(sorted(phase_preparation_versions.items())),
+            "family_weights": family_weights,
+            "targets": canonical_targets,
+        }
+        preparation_version = PHASE_AWARE_PREPARATION_VERSION
+    target_set_id = "property_targets_" + sha256_canonical_json(target_set_payload)
     return ResolvedPropertyTargetSet(
         target_set,
         tuple(sorted(resolved, key=lambda item: item.target.property_id)),
         target_set_id,
         source_path=Path(csv_path.relative_to(root).as_posix()),
         source_sha256=csv_sha256,
+        policy_version=policy_version,
+        preparation_version=preparation_version,
     )
 
 

@@ -21,6 +21,7 @@ from nepflow.job_library import JobRegistry, MaterializedJob
 from nepflow.mlip.gpumd.elastic import parse_elastic_result, prepare_elastic_job
 from nepflow.mlip.gpumd.lattice import (
     LatticeMeasurement,
+    is_relaxation_key,
     parse_lattice_result,
     parse_relaxation_result,
     prepare_lattice_job,
@@ -211,11 +212,28 @@ class GpumdElasticEvaluator(_BaseGpumdEvaluator):
         )
 
     def verify(self, job, attempt_directory, *, model, targets):
-        if job.key.canonical == "gpumd:equilibrium_lattice:v1":
+        if is_relaxation_key(job.key):
             parse_relaxation_result(job, attempt_directory, model=model)
             return _hash_outputs(job, attempt_directory)
         self.parse(job, attempt_directory, model=model, targets=targets)
         return _hash_outputs(job, attempt_directory)
+
+
+class GpumdHcpLatticeEvaluator(GpumdLatticeEvaluator):
+    protocol_key = "gpumd:equilibrium_lattice_hcp:v1"
+
+
+class GpumdHcpElasticEvaluator(GpumdElasticEvaluator):
+    protocol_key = "gpumd:elastic_constants_hcp:v1"
+    supported_quantities = frozenset(
+        {
+            "elastic_c11",
+            "elastic_c12",
+            "elastic_c13",
+            "elastic_c33",
+            "elastic_c44",
+        }
+    )
 
 
 class GpumdMeltingEvaluator(_BaseGpumdEvaluator):
@@ -275,12 +293,16 @@ def default_gpumd_property_evaluators(
     return (
         GpumdLatticeEvaluator(**common),
         GpumdElasticEvaluator(**common),
+        GpumdHcpLatticeEvaluator(**common),
+        GpumdHcpElasticEvaluator(**common),
         GpumdMeltingEvaluator(**common),
     )
 
 
 __all__ = [
     "GpumdElasticEvaluator",
+    "GpumdHcpElasticEvaluator",
+    "GpumdHcpLatticeEvaluator",
     "GpumdLatticeEvaluator",
     "GpumdMeltingEvaluator",
     "default_gpumd_property_evaluators",

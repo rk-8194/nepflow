@@ -14,8 +14,8 @@ from nepflow.errors import StateError
 from nepflow.hpc.resources import JobResources, load_site_environment_prologue
 from nepflow.hpc.scheduler import Scheduler
 from nepflow.hpc.scientific_jobs import TrackedScientificJobExecutor
-from nepflow.job_library import JobKey, JobRegistry
-from nepflow.mlip.gpumd import GpumdBackend
+from nepflow.job_library import JobRegistry
+from nepflow.mlip.gpumd import GpumdBackend, relaxation_key_for_phase
 from nepflow.mlip.simulation import StaticPrediction, StaticPredictionBackend
 from nepflow.workflow import StageContext, StageRunResult, StageRunState, WorkflowStage
 
@@ -238,7 +238,7 @@ class ValidationStage:
             for target in target_set.targets:
                 protocol_hashes[target.protocol_key.canonical] = target.protocol_sha256
                 if target.target.quantity.startswith("elastic_"):
-                    relaxation_key = JobKey("gpumd", "equilibrium_lattice", "v1")
+                    relaxation_key = relaxation_key_for_phase(target.target.phase)
                     protocol_hashes[relaxation_key.canonical] = registry.definition_hash(
                         relaxation_key
                     )

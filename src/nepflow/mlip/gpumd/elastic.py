@@ -45,7 +45,9 @@ if TYPE_CHECKING:
 
 
 _KEY = JobKey("gpumd", "elastic_constants", "v1")
-_QUANTITIES = {"elastic_c11": (0, 0), "elastic_c12": (0, 1), "elastic_c44": (3, 3)}
+_HCP_KEY = JobKey("gpumd", "elastic_constants_hcp", "v1")
+_CUBIC_QUANTITIES = frozenset({"elastic_c11", "elastic_c12", "elastic_c44"})
+_HCP_QUANTITIES = _CUBIC_QUANTITIES | {"elastic_c13", "elastic_c33"}
 _CUBIC_PHASES = frozenset({"bcc", "fcc", "cubic"})
 _HEADER = "# Elastic Constants Matrix (GPa):"
 _SHA256_LENGTH = 64
@@ -102,11 +104,33 @@ class ElasticMeasurement:
         object.__setattr__(self, "symmetry_deviation_gpa", deviation)
 
 
+def elastic_key_for_phase(phase: str) -> JobKey:
+    """Return the exact native elastic-tensor protocol for a crystal phase."""
+
+    if phase in {"bcc", "fcc"}:
+        return _KEY
+    if phase == "hcp":
+        return _HCP_KEY
+    raise ConfigurationError(f"unsupported elastic phase: {phase}")
+
+
+def _quantities_for_phase(phase: str) -> frozenset[str]:
+    if phase in {"bcc", "fcc"}:
+        return _CUBIC_QUANTITIES
+    if phase == "hcp":
+        return _HCP_QUANTITIES
+    raise ConfigurationError(f"unsupported elastic phase: {phase}")
+
+
 def _validate_target(target: ResolvedPropertyTarget, registry: JobRegistry) -> None:
-    if target.protocol_key != _KEY or target.protocol_sha256 != registry.definition_hash(_KEY):
-        raise ConfigurationError("elastic target does not use gpumd:elastic_constants:v1")
-    if target.target.quantity not in _QUANTITIES:
-        raise ConfigurationError("elastic target quantity is not C11, C12, or C44")
+    key = elastic_key_for_phase(target.target.phase)
+    if target.protocol_key != key or target.protocol_sha256 != registry.definition_hash(key):
+        raise ConfigurationError(f"elastic target does not use {key.canonical}")
+    if target.target.quantity not in _quantities_for_phase(target.target.phase):
+        raise ConfigurationError(
+            f"elastic target quantity {target.target.quantity!r} is unsupported for "
+            f"{target.target.phase}"
+        )
     if target.target.temperature_K != 0.0 or target.target.pressure_GPa != 0.0:
         raise ConfigurationError("elastic targets must be at 0 K and 0 GPa")
 
@@ -193,17 +217,18 @@ def prepare_elastic_job(
     )
     relaxed_path = Path(equilibrium_path)
     potential_path, potential_sha256 = _model_potential(model)
-    definition_sha256 = registry.definition_hash(_KEY)
+    key = elastic_key_for_phase(target.target.phase)
+    definition_sha256 = registry.definition_hash(key)
     working_directory = _working_directory(
         relaxed_path,
         model,
-        "elastic_constants_v1",
+        f"{key.protocol}_{key.version}",
         equilibrium.output_sha256,
         definition_sha256,
     )
     return materialize_job(
         JobRequest(
-            key=_KEY,
+            key=key,
             working_directory=working_directory,
             parameters={},
             inputs=(
@@ -249,6 +274,8 @@ def _read_tolerance(job: MaterializedJob) -> float:
 
 
 def _parse_tensor(path: Path) -> tuple[np.ndarray, str]:
+    # GPUMD's native elastic tensor uses (xx, yy, zz, yz, xz, xy), so the
+    # shear components remain in the domain order without engineering-shear conversion.
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
@@ -299,6 +326,36 @@ def _check_cubic_tensor(tensor: np.ndarray, tolerance: float) -> tuple[float, fl
     return means
 
 
+def _check_hcp_tensor(tensor: np.ndarray, tolerance: float) -> dict[str, float]:
+    symmetric = (tensor + tensor.T) / 2.0
+    c11 = float((symmetric[0, 0] + symmetric[1, 1]) / 2.0)
+    c12 = float(symmetric[0, 1])
+    c13 = float((symmetric[0, 2] + symmetric[1, 2]) / 2.0)
+    c33 = float(symmetric[2, 2])
+    c44 = float((symmetric[3, 3] + symmetric[4, 4]) / 2.0)
+    c66 = (c11 - c12) / 2.0
+    expected = np.array(
+        [
+            [c11, c12, c13, 0, 0, 0],
+            [c12, c11, c13, 0, 0, 0],
+            [c13, c13, c33, 0, 0, 0],
+            [0, 0, 0, c44, 0, 0],
+            [0, 0, 0, 0, c44, 0],
+            [0, 0, 0, 0, 0, c66],
+        ],
+        dtype=float,
+    )
+    if float(np.max(np.abs(tensor - expected))) > tolerance:
+        raise MlipError("hcp elastic tensor violates hexagonal symmetry")
+    return {
+        "elastic_c11": c11,
+        "elastic_c12": c12,
+        "elastic_c13": c13,
+        "elastic_c33": c33,
+        "elastic_c44": c44,
+    }
+
+
 def parse_elastic_result(
     job: MaterializedJob,
     attempt_directory: Path,
@@ -309,12 +366,16 @@ def parse_elastic_result(
 ) -> tuple[ElasticMeasurement, PropertyObservation]:
     """Parse one verified native GPUMD 6x6 elastic tensor."""
 
-    if job.key != _KEY or job.model_run_id != model.model_run_id:
+    key = elastic_key_for_phase(target.target.phase)
+    if job.key != key or job.model_run_id != model.model_run_id:
         raise MlipError("elastic job identity does not match the requested model/protocol")
-    if target.protocol_key != _KEY or target.protocol_sha256 != job.definition_sha256:
+    if target.protocol_key != key or target.protocol_sha256 != job.definition_sha256:
         raise MlipError("elastic target and materialized job protocol identities differ")
-    if target.target.quantity not in _QUANTITIES:
-        raise MlipError("elastic target quantity is not C11, C12, or C44")
+    if target.target.quantity not in _quantities_for_phase(target.target.phase):
+        raise MlipError(
+            f"elastic target quantity {target.target.quantity!r} is unsupported for "
+            f"{target.target.phase}"
+        )
     if target.target.temperature_K != 0.0 or target.target.pressure_GPa != 0.0:
         raise MlipError("elastic observations require 0 K and 0 GPa")
     if equilibrium.model_run_id != model.model_run_id:
@@ -358,9 +419,10 @@ def parse_elastic_result(
             "elastic_c12": means[1],
             "elastic_c44": means[2],
         }[target.target.quantity]
+    elif target.target.phase == "hcp":
+        quantity_value = _check_hcp_tensor(tensor, tolerance)[target.target.quantity]
     else:
-        row, column = _QUANTITIES[target.target.quantity]
-        quantity_value = float(tensor[row, column])
+        raise MlipError(f"unsupported elastic phase: {target.target.phase}")
 
     measurement = ElasticMeasurement(
         model_run_id=model.model_run_id,
@@ -401,4 +463,9 @@ def parse_elastic_result(
     return measurement, observation
 
 
-__all__ = ["ElasticMeasurement", "parse_elastic_result", "prepare_elastic_job"]
+__all__ = [
+    "ElasticMeasurement",
+    "elastic_key_for_phase",
+    "parse_elastic_result",
+    "prepare_elastic_job",
+]

@@ -21,6 +21,8 @@ SUPPORTED_PROPERTY_QUANTITIES = frozenset(
         "lattice_c",
         "elastic_c11",
         "elastic_c12",
+        "elastic_c13",
+        "elastic_c33",
         "elastic_c44",
         "melting_temperature",
     }
@@ -32,6 +34,8 @@ _QUANTITY_UNITS = {
     "lattice_c": "Angstrom",
     "elastic_c11": "GPa",
     "elastic_c12": "GPa",
+    "elastic_c13": "GPa",
+    "elastic_c33": "GPa",
     "elastic_c44": "GPa",
     "melting_temperature": "K",
 }

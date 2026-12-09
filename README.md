@@ -200,13 +200,22 @@ W,bcc,C12,192
 W,bcc,C44,163
 ```
 
-The supported interim properties are `a`, `b`, `c` in Angstrom and `C11`,
-`C12`, `C44` in GPa. Targets use automatic 0 K, 0 GPa static protocols,
+A valid partial HCP target set can request only the elastic components it needs:
+
+```csv
+Ti,hcp,C11,176
+Ti,hcp,C33,190
+```
+
+The supported interim properties are `a`, `b`, `c` in Angstrom. Cubic BCC/FCC
+elasticity supports `C11`, `C12`, and `C44`; HCP elasticity supports the
+independent components `C11`, `C12`, `C13`, `C33`, and `C44` (not dependent
+`C66`). Targets use automatic 0 K, 0 GPa static protocols,
 initial soft scoring scales of 0.015 Å and 25 GPa, equal target and
 family weights, and only matching project seeds. A missing CSV keeps static
-validation only; partial target sets are valid, but alloy targets are not.
-The current scope is BCC/FCC pure elements. HCP and melting-temperature (Tm)
-targets require later scientific protocols and are not working features yet.
+validation only; partial target sets are valid, but alloy targets are not. HCP
+melting-temperature (`Tm`) targets remain unsupported until a later scientific
+protocol issue.
 
 ## Notes
 
