@@ -60,6 +60,7 @@ from nepflow.mlip.gpumd.melting_preparation import (
     _read_thermo,
     prepare_coexistence,
     probe_temperatures,
+    verify_preparation_summary,
 )
 
 
@@ -685,28 +686,83 @@ def run_automatic_melting(
     if metadata.get("relaxed_structure_sha256") != relaxed_structure_sha256:
         raise StateError("automatic melting relaxed-structure provenance differs from the input")
     checkpoint_path = attempt_directory / "melting_checkpoint.json"
-    atomic_write_text(
-        checkpoint_path,
-        dumps(
-            {
-                "schema_version": _CHECKPOINT_SCHEMA,
-                "job_run_id": job.job_run_id,
-                "model_run_id": job.model_run_id,
-                "settings_sha256": settings.literal_sha256,
-                "preparation_settings_sha256": preparation_settings.settings_sha256,
-                "input_hashes": dict(job.input_sha256),
-                "status": "preparing",
-            }
-        ),
-        encoding="utf-8",
-    )
-    prepared = prepare_coexistence(
-        job,
-        attempt_directory,
-        gpumd_command=gpumd_command,
-        settings=preparation_settings,
-        equilibrium_metadata=metadata,
-    )
+    checkpoint: dict[str, object] = {
+        "schema_version": _CHECKPOINT_SCHEMA,
+        "job_run_id": job.job_run_id,
+        "model_run_id": job.model_run_id,
+        "settings_sha256": settings.literal_sha256,
+        "preparation_settings_sha256": preparation_settings.settings_sha256,
+        "input_hashes": dict(job.input_sha256),
+        "status": "preparing",
+    }
+    if checkpoint_path.is_file():
+        previous = read_json_object(checkpoint_path, error_type=StateError)
+        if (
+            previous.get("schema_version") != _CHECKPOINT_SCHEMA
+            or previous.get("job_run_id") != job.job_run_id
+            or previous.get("model_run_id") != job.model_run_id
+            or previous.get("settings_sha256") != settings.literal_sha256
+            or previous.get("preparation_settings_sha256")
+            != preparation_settings.settings_sha256
+            or previous.get("input_hashes") != dict(job.input_sha256)
+        ):
+            raise StateError("automatic melting checkpoint identity differs")
+        checkpoint.update(previous)
+
+    def save_checkpoint(**updates: object) -> None:
+        checkpoint.update(updates)
+        atomic_write_text(checkpoint_path, dumps(checkpoint), encoding="utf-8")
+
+    save_checkpoint(status="preparing")
+    preparation_state = checkpoint.get("preparation")
+    if preparation_state is not None and not isinstance(preparation_state, Mapping):
+        raise StateError("automatic melting nested preparation checkpoint is malformed")
+    prepared: PreparedMeltingSlab | None
+    verified_summary = False
+    summary_reference = checkpoint.get("preparation_summary_path")
+    summary_digest = checkpoint.get("preparation_summary_sha256")
+    if summary_reference is not None or summary_digest is not None:
+        if not isinstance(summary_reference, str) or not isinstance(summary_digest, str):
+            raise StateError("automatic melting preparation publication is malformed")
+        prepared = verify_preparation_summary(
+            job,
+            attempt_directory,
+            Path(summary_reference),
+            summary_digest,
+            preparation_settings,
+            preparation_state,
+        )
+        verified_summary = True
+    else:
+        prepared = prepare_coexistence(
+            job,
+            attempt_directory,
+            gpumd_command=gpumd_command,
+            settings=preparation_settings,
+            equilibrium_metadata=metadata,
+            checkpoint_state=preparation_state,
+            save_checkpoint=lambda value: save_checkpoint(preparation=value),
+        )
+        summary_path = attempt_directory / "preparation_summary.json"
+        summary_digest = sha256_file(summary_path, error_type=MlipError)
+        prepared = verify_preparation_summary(
+            job,
+            attempt_directory,
+            summary_path,
+            summary_digest,
+            preparation_settings,
+            checkpoint.get("preparation")
+            if isinstance(checkpoint.get("preparation"), Mapping)
+            else None,
+        )
+        summary_reference = str(summary_path)
+        verified_summary = True
+        save_checkpoint(
+            preparation_summary_path=summary_reference,
+            preparation_summary_sha256=summary_digest,
+        )
+    if not verified_summary:
+        raise StateError("automatic melting preparation was not verified")
     source_hashes = {
         **dict(job.input_sha256),
         "settings.json": sha256_file(
@@ -716,12 +772,12 @@ def run_automatic_melting(
             attempt_directory / "preparation.json", error_type=MlipError
         ),
         "preparation_summary.json": sha256_file(
-            attempt_directory / "preparation_summary.json", error_type=MlipError
+            Path(str(summary_reference)), error_type=MlipError
         ),
     }
     if prepared is None:
         summary = read_json_object(
-            attempt_directory / "preparation_summary.json", error_type=StateError
+            Path(str(summary_reference)), error_type=StateError
         )
         result = AutomaticMeltingResult(
             job.job_run_id,
@@ -734,36 +790,25 @@ def run_automatic_melting(
             str(summary.get("reason", "preparation_undetermined")),
             (),
             source_hashes,
-            str(attempt_directory / "preparation_summary.json"),
+            str(summary_reference),
         )
         _write_result(attempt_directory / "melting_result.json", result)
-        atomic_write_text(
-            checkpoint_path,
-            dumps(
-                {
-                    "schema_version": _CHECKPOINT_SCHEMA,
-                    "status": "undetermined",
-                    "result_sha256": sha256_file(
-                        attempt_directory / "melting_result.json", error_type=MlipError
-                    ),
-                    "source_hashes": dict(source_hashes),
-                }
+        save_checkpoint(
+            status="undetermined",
+            result_sha256=sha256_file(
+                attempt_directory / "melting_result.json", error_type=MlipError
             ),
-            encoding="utf-8",
+            source_hashes=dict(source_hashes),
         )
         return result
-    atomic_write_text(
-        checkpoint_path,
-        dumps(
-            {
-                "schema_version": _CHECKPOINT_SCHEMA,
-                "status": "prepared",
-                "preparation_summary": str(prepared.preparation_summary_path),
-                "preparation_source_hashes": dict(prepared.source_hashes),
-                "source_hashes": dict(source_hashes),
-            }
+    save_checkpoint(
+        status="prepared",
+        preparation_summary_path=str(prepared.preparation_summary_path),
+        preparation_summary_sha256=sha256_file(
+            prepared.preparation_summary_path, error_type=MlipError
         ),
-        encoding="utf-8",
+        preparation_source_hashes=dict(prepared.source_hashes),
+        source_hashes=dict(source_hashes),
     )
     lower_hint = max(
         preparation_settings.temperature_min_K,
@@ -799,20 +844,13 @@ def run_automatic_melting(
         ):
             break
         trial_id = f"growth_{len(trials) + 1:02d}"
-        atomic_write_text(
-            checkpoint_path,
-            dumps(
-                {
-                    "schema_version": _CHECKPOINT_SCHEMA,
-                    "status": "trial_pending",
-                    "trials": [trial.to_dict() for trial in trials],
-                    "pending_trial": {"trial_id": trial_id, "temperature_K": temperature},
-                    "consumed_growth_md_steps": consumed,
-                    "consumed_production_steps": consumed_production,
-                    "source_hashes": dict(source_hashes),
-                }
-            ),
-            encoding="utf-8",
+        save_checkpoint(
+            status="trial_pending",
+            trials=[trial.to_dict() for trial in trials],
+            pending_trial={"trial_id": trial_id, "temperature_K": temperature},
+            consumed_growth_md_steps=consumed,
+            consumed_production_steps=consumed_production,
+            source_hashes=dict(source_hashes),
         )
         result = _run_trial(
             job,
@@ -856,20 +894,13 @@ def run_automatic_melting(
             break
         temperature = (bracket.lower_K + bracket.upper_K) / 2.0
         trial_id = f"growth_{len(trials) + 1:02d}"
-        atomic_write_text(
-            checkpoint_path,
-            dumps(
-                {
-                    "schema_version": _CHECKPOINT_SCHEMA,
-                    "status": "trial_pending",
-                    "trials": [trial.to_dict() for trial in trials],
-                    "pending_trial": {"trial_id": trial_id, "temperature_K": temperature},
-                    "consumed_growth_md_steps": consumed,
-                    "consumed_production_steps": consumed_production,
-                    "source_hashes": dict(source_hashes),
-                }
-            ),
-            encoding="utf-8",
+        save_checkpoint(
+            status="trial_pending",
+            trials=[trial.to_dict() for trial in trials],
+            pending_trial={"trial_id": trial_id, "temperature_K": temperature},
+            consumed_growth_md_steps=consumed,
+            consumed_production_steps=consumed_production,
+            source_hashes=dict(source_hashes),
         )
         result = _run_trial(
             job,
@@ -915,20 +946,13 @@ def run_automatic_melting(
         str(prepared.preparation_summary_path),
     )
     _write_result(attempt_directory / "melting_result.json", result)
-    atomic_write_text(
-        checkpoint_path,
-        dumps(
-            {
-                "schema_version": _CHECKPOINT_SCHEMA,
-                "status": result.status,
-                "bracket": {"lower_K": result.lower_K, "upper_K": result.upper_K},
-                "consumed_growth_md_steps": consumed,
-                "consumed_production_steps": consumed_production,
-                "trials": [trial.to_dict() for trial in trials],
-                "source_hashes": dict(result.source_hashes),
-            }
-        ),
-        encoding="utf-8",
+    save_checkpoint(
+        status=result.status,
+        bracket={"lower_K": result.lower_K, "upper_K": result.upper_K},
+        consumed_growth_md_steps=consumed,
+        consumed_production_steps=consumed_production,
+        trials=[trial.to_dict() for trial in trials],
+        source_hashes=dict(result.source_hashes),
     )
     return result
 
@@ -963,7 +987,8 @@ def parse_automatic_melting_result(
             raise StateError("automatic melting preparation settings provenance changed")
         if (
             key == "preparation_summary.json"
-            and sha256_file(Path(attempt_directory) / key, error_type=MlipError) != digest
+            and sha256_file(Path(result.preparation_summary_path), error_type=MlipError)
+            != digest
         ):
             raise StateError("automatic melting preparation summary changed")
         if key.startswith("growth/"):
@@ -979,18 +1004,9 @@ def parse_automatic_melting_result(
             if sha256_file(path, error_type=MlipError) != digest:
                 raise StateError("automatic melting raw trial provenance changed")
         if key.startswith("preparation/"):
-            relative = key.removeprefix("preparation/")
-            if relative in {
-                "equilibrium_model.xyz",
-                "equilibrium_relaxed.xyz",
-                "nep.txt",
-                "equilibrium_job_manifest.json",
-                "preparation_settings.json",
-            }:
-                continue
-            path = Path(attempt_directory) / relative
-            if not path.is_file() or sha256_file(path, error_type=MlipError) != digest:
-                raise StateError("automatic melting preparation provenance changed")
+            # The shared preparation verifier resolves each physical segment and
+            # output path from the published summary, including earlier attempts.
+            continue
     checkpoint = read_json_object(
         Path(attempt_directory) / "melting_checkpoint.json", error_type=StateError
     )
@@ -999,6 +1015,21 @@ def parse_automatic_melting_result(
         or checkpoint.get("status") != result.status
     ):
         raise StateError("automatic melting checkpoint does not match the result")
+    preparation_settings = load_melting_preparation_settings(
+        Path(attempt_directory) / "preparation.json"
+    )
+    if result.preparation_summary_path is None:
+        raise StateError("automatic melting result has no preparation summary")
+    verify_preparation_summary(
+        job,
+        Path(attempt_directory),
+        Path(result.preparation_summary_path),
+        result.source_hashes["preparation_summary.json"],
+        preparation_settings,
+        checkpoint.get("preparation")
+        if isinstance(checkpoint.get("preparation"), Mapping)
+        else None,
+    )
     replay = GrowthBracket()
     for index, trial in enumerate(result.trials, start=1):
         summary = read_json_object(

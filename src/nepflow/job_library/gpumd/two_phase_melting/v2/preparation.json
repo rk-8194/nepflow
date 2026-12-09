@@ -23,6 +23,7 @@
   "minimum_interface_distance_A": 1.0,
   "max_lateral_strain_fraction": 0.05,
   "max_mean_pressure_error_GPa": 0.5,
+  "max_mean_temperature_error_fraction": 0.05,
   "classifier_overlap_limit": 0.20,
   "random_seed": 1729
 }

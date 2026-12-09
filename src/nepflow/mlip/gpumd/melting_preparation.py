@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from io import StringIO
 from pathlib import Path
@@ -50,7 +50,7 @@ from .melting import (
 
 _SETTINGS_SCHEMA = "nepflow.melting_preparation.v1"
 _SUMMARY_SCHEMA = "nepflow.melting_preparation_summary.v1"
-_CHECKPOINT_SCHEMA = "nepflow.melting_preparation_checkpoint.v1"
+_CHECKPOINT_SCHEMA = "nepflow.melting_preparation_checkpoint.v2"
 _INTERFACE_SEED_DISTANCE_FRACTION = 0.25
 _Q6_REFERENCE_CUTOFF_FACTOR = 1.12
 _Q6_REFERENCE_MIN_NEIGHBORS = 4
@@ -82,6 +82,7 @@ _SETTINGS_FIELDS = frozenset(
         "minimum_interface_distance_A",
         "max_lateral_strain_fraction",
         "max_mean_pressure_error_GPa",
+        "max_mean_temperature_error_fraction",
         "classifier_overlap_limit",
         "random_seed",
     }
@@ -144,6 +145,7 @@ class MeltingPreparationSettings:
     minimum_interface_distance_A: float
     max_lateral_strain_fraction: float
     max_mean_pressure_error_GPa: float
+    max_mean_temperature_error_fraction: float
     classifier_overlap_limit: float
     random_seed: int
     _literal_sha256: str | None = field(default=None, init=False, repr=False, compare=False)
@@ -165,6 +167,7 @@ class MeltingPreparationSettings:
             "minimum_interface_distance_A",
             "max_lateral_strain_fraction",
             "max_mean_pressure_error_GPa",
+            "max_mean_temperature_error_fraction",
             "classifier_overlap_limit",
         ):
             value = _finite(getattr(self, name), name)
@@ -257,6 +260,7 @@ class MeltingPreparationSettings:
                 "minimum_interface_distance_A",
                 "max_lateral_strain_fraction",
                 "max_mean_pressure_error_GPa",
+                "max_mean_temperature_error_fraction",
                 "classifier_overlap_limit",
                 "random_seed",
             )
@@ -472,6 +476,8 @@ class PreparationSegment:
     steps: int
     directory: Path
     input_geometry_sha256: str
+    model_xyz_sha256: str
+    nep_txt_sha256: str
     output_geometry_sha256: str
     trajectory_sha256: str
     thermo_sha256: str
@@ -490,6 +496,8 @@ class PreparationSegment:
             raise MlipError("preparation segment temperature is invalid")
         for name in (
             "input_geometry_sha256",
+            "model_xyz_sha256",
+            "nep_txt_sha256",
             "output_geometry_sha256",
             "trajectory_sha256",
             "thermo_sha256",
@@ -511,6 +519,8 @@ class PreparationSegment:
             "steps": self.steps,
             "directory": str(self.directory),
             "input_geometry_sha256": self.input_geometry_sha256,
+            "model_xyz_sha256": self.model_xyz_sha256,
+            "nep_txt_sha256": self.nep_txt_sha256,
             "output_geometry_sha256": self.output_geometry_sha256,
             "trajectory_sha256": self.trajectory_sha256,
             "thermo_sha256": self.thermo_sha256,
@@ -533,6 +543,8 @@ class PreparationSegment:
             steps=value["steps"],
             directory=Path(value["directory"]),
             input_geometry_sha256=value["input_geometry_sha256"],
+            model_xyz_sha256=value["model_xyz_sha256"],
+            nep_txt_sha256=value["nep_txt_sha256"],
             output_geometry_sha256=value["output_geometry_sha256"],
             trajectory_sha256=value["trajectory_sha256"],
             thermo_sha256=value["thermo_sha256"],
@@ -565,6 +577,11 @@ class PreparedMeltingSlab:
     liquid_evidence: PhaseEvidence
     segments: tuple[PreparationSegment, ...]
     preparation_summary_path: Path
+    job_run_id: str
+    model_run_id: str
+    settings_sha256: str
+    total_charged_steps: int
+    abandoned: tuple[Mapping[str, object], ...] = ()
     geometry: Mapping[str, object] = field(default_factory=dict)
     classifier_overlap: float = 0.0
 
@@ -585,6 +602,20 @@ class PreparedMeltingSlab:
             raise MlipError("prepared slab requires verified liquid evidence")
         if not 0.0 <= self.classifier_overlap <= 1.0:
             raise MlipError("prepared slab classifier overlap is invalid")
+        if (
+            not isinstance(self.job_run_id, str)
+            or not self.job_run_id.strip()
+            or not isinstance(self.model_run_id, str)
+            or not self.model_run_id.strip()
+        ):
+            raise MlipError("prepared slab run identities are invalid")
+        _sha256(self.settings_sha256, "prepared slab settings_sha256")
+        if (
+            isinstance(self.total_charged_steps, bool)
+            or not isinstance(self.total_charged_steps, int)
+            or self.total_charged_steps < 0
+        ):
+            raise MlipError("prepared slab charged-step total is invalid")
         hashes = {
             str(key): _sha256(value, f"source_hashes.{key}")
             for key, value in self.source_hashes.items()
@@ -610,6 +641,11 @@ class PreparedMeltingSlab:
             liquid_evidence=PhaseEvidence.from_mapping(value["liquid_evidence"]),
             segments=tuple(PreparationSegment.from_mapping(item) for item in value["segments"]),
             preparation_summary_path=Path(value["preparation_summary_path"]),
+            job_run_id=value["job_run_id"],
+            model_run_id=value["model_run_id"],
+            settings_sha256=value["settings_sha256"],
+            total_charged_steps=value["total_charged_steps"],
+            abandoned=tuple(value.get("abandoned", ())),
             geometry=value.get("geometry", {}),
             classifier_overlap=value.get("classifier_overlap", 0.0),
         )
@@ -631,6 +667,12 @@ class PreparedMeltingSlab:
             "liquid_evidence": self.liquid_evidence.to_dict(),
             "segments": [segment.to_dict() for segment in self.segments],
             "preparation_summary_path": str(self.preparation_summary_path),
+            "job_run_id": self.job_run_id,
+            "model_run_id": self.model_run_id,
+            "settings_sha256": self.settings_sha256,
+            "total_md_steps": self.total_charged_steps,
+            "total_charged_steps": self.total_charged_steps,
+            "abandoned": [dict(item) for item in self.abandoned],
             "geometry": dict(self.geometry),
             "classifier_overlap": self.classifier_overlap,
         }
@@ -862,7 +904,7 @@ def _classify_phase_trajectory(
     ):
         raise MlipError("phase trajectory timestamps do not match the fixed sample stride")
     start = len(frames) // 2
-    policy = _Q6Policy(coordination)
+    policy = _Q6Policy(_Q6_REFERENCE_MIN_NEIGHBORS)
     orders: list[float] = []
     all_scores: list[np.ndarray] = []
     for frame in frames:
@@ -934,6 +976,18 @@ def _classify_phase_trajectory(
     )
 
 
+def _temperature_evidence_is_acceptable(
+    evidence: PhaseEvidence,
+    requested_temperature_K: float,
+    settings: MeltingPreparationSettings,
+) -> bool:
+    return (
+        abs(evidence.thermo_temperature_mean_K - requested_temperature_K)
+        / requested_temperature_K
+        <= settings.max_mean_temperature_error_fraction
+    )
+
+
 def _calibrate_classifier(
     solid_trajectory: Path,
     liquid_trajectory: Path,
@@ -946,7 +1000,7 @@ def _calibrate_classifier(
 ) -> tuple[float, float, float, PhaseEvidence, PhaseEvidence]:
     solid_frames = _read_frames(solid_trajectory, "solid calibration trajectory")
     liquid_frames = _read_frames(liquid_trajectory, "liquid calibration trajectory")
-    policy = _Q6Policy(coordination)
+    policy = _Q6Policy(_Q6_REFERENCE_MIN_NEIGHBORS)
     solid_scores = np.concatenate(
         [
             _q6_scores(
@@ -1026,8 +1080,15 @@ def _segment_summary_path(directory: Path) -> Path:
     return directory / "segment_summary.json"
 
 
-def _verify_segment_artifacts(segment: PreparationSegment) -> None:
+def _verify_segment_artifacts(
+    segment: PreparationSegment,
+    *,
+    settings: MeltingPreparationSettings | None = None,
+    expected_nep_sha256: str | None = None,
+) -> None:
     expected = {
+        "model.xyz": segment.model_xyz_sha256,
+        "nep.txt": segment.nep_txt_sha256,
         "run.in": segment.run_in_sha256,
         "trajectory.xyz": segment.trajectory_sha256,
         "thermo.out": segment.thermo_sha256,
@@ -1036,30 +1097,49 @@ def _verify_segment_artifacts(segment: PreparationSegment) -> None:
         "stderr.log": segment.stderr_sha256,
     }
     for name, digest in expected.items():
+        _regular_file(segment.directory / name, name)
         if _required_hash(segment.directory / name, name) != digest:
             raise StateError(f"preparation segment artifact changed: {name}")
-    _read_frames(segment.directory / "trajectory.xyz", "preparation trajectory")
+    model = _read_one_structure(segment.directory / "model.xyz", "preparation model")
+    if _structure_hash(model) != segment.input_geometry_sha256:
+        raise StateError("preparation segment input structure identity changed")
+    if expected_nep_sha256 is not None and segment.nep_txt_sha256 != expected_nep_sha256:
+        raise StateError("preparation segment NEP identity differs from the bound artifact")
+    if settings is not None:
+        if segment.steps != settings.segment_steps:
+            raise StateError("preparation segment step count differs from settings")
+        if segment.run_in_sha256 != _required_hash(segment.directory / "run.in", "run.in"):
+            raise StateError("preparation segment run.in identity changed")
+        expected_run_in = preparation_run_in(
+            segment.temperature_K, settings, mode=segment.mode
+        )
+        if (segment.directory / "run.in").read_text(encoding="utf-8") != expected_run_in:
+            raise StateError("preparation segment run.in differs from settings")
+    trajectory = _read_frames(segment.directory / "trajectory.xyz", "preparation trajectory")
+    if settings is not None:
+        expected_frames = settings.production_steps // settings.sample_stride
+        if len(trajectory) != expected_frames:
+            raise StateError("preparation trajectory frame count differs from settings")
     _read_thermo(segment.directory / "thermo.out")
     if (
         _structure_hash(_read_one_structure(segment.directory / "restart.xyz", "restart.xyz"))
         != segment.output_geometry_sha256
     ):
         raise StateError("preparation segment output geometry identity changed")
+    raw = read_json_object(
+        _regular_file(_segment_summary_path(segment.directory), "segment summary"),
+        error_type=StateError,
+    )
+    raw_segment = PreparationSegment.from_mapping(raw)
+    if raw_segment.to_dict() != replace(segment, evidence=None).to_dict():
+        raise StateError("preparation segment summary identity changed")
 
 
 def _attach_segment_evidence(
     segment: PreparationSegment,
     evidence: PhaseEvidence,
 ) -> PreparationSegment:
-    updated = PreparationSegment.from_mapping(
-        {**segment.to_dict(), "evidence": evidence.to_dict()}
-    )
-    atomic_write_text(
-        _segment_summary_path(segment.directory),
-        dumps(updated.to_dict()),
-        encoding="utf-8",
-    )
-    return updated
+    return replace(segment, evidence=evidence)
 
 
 def execute_preparation_segment(
@@ -1087,7 +1167,11 @@ def execute_preparation_segment(
         )
         if segment.directory.resolve() != directory.resolve():
             raise StateError("preparation segment directory identity changed")
-        _verify_segment_artifacts(segment)
+        _verify_segment_artifacts(
+            segment,
+            settings=settings,
+            expected_nep_sha256=nep_sha256,
+        )
         return segment
     if isinstance(input_geometry, Path):
         atoms = _read_one_structure(input_geometry, "preparation input geometry")
@@ -1142,6 +1226,8 @@ def execute_preparation_segment(
             directory=directory,
             input_geometry_sha256=input_hash,
             output_geometry_sha256=output_hash,
+            model_xyz_sha256=_required_hash(directory / "model.xyz", "model.xyz"),
+            nep_txt_sha256=_required_hash(directory / "nep.txt", "nep.txt"),
             trajectory_sha256=_required_hash(directory / "trajectory.xyz", "trajectory.xyz"),
             thermo_sha256=_required_hash(directory / "thermo.out", "thermo.out"),
             run_in_sha256=_required_hash(directory / "run.in", "run.in"),
@@ -1281,8 +1367,20 @@ def _validate_final_slab(
 ) -> np.ndarray:
     from .melting import _validate_slab_geometry
 
-    labels = _q6_scores(slab, cutoff, _Q6Policy(coordination)) >= threshold
-    _validate_slab_geometry(slab, labels, cutoff, _SlabPolicy())
+    labels = _q6_scores(slab, cutoff, _Q6Policy(_Q6_REFERENCE_MIN_NEIGHBORS)) >= threshold
+    try:
+        _validate_slab_geometry(slab, labels, cutoff, _SlabPolicy())
+    except MlipError as exc:
+        if any(
+            phrase in str(exc)
+            for phrase in (
+                "does not contain both phase labels",
+                "not an unambiguous planar slab",
+                "interface separation is insufficient",
+            )
+        ):
+            raise _BoundedUndetermined("coexistence_slab_topology_not_verified") from exc
+        raise
     scaled = slab.get_scaled_positions(wrap=True)
     bins = np.floor(scaled[:, 2] * _SLAB_BINS).astype(int) % _SLAB_BINS
     occupancy = np.bincount(bins, minlength=_SLAB_BINS)
@@ -1302,8 +1400,7 @@ def _segment_seed(settings: MeltingPreparationSettings, segment_id: str) -> int:
     return settings.random_seed + int(digest[:12], 16)
 
 
-def _write_checkpoint(
-    path: Path,
+def preparation_checkpoint_payload(
     *,
     job: MaterializedJob,
     settings: MeltingPreparationSettings,
@@ -1311,8 +1408,9 @@ def _write_checkpoint(
     total_steps: int,
     segments: Sequence[PreparationSegment],
     pending: Mapping[str, object] | None,
-) -> None:
-    payload = {
+    abandoned: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    return {
         "schema_version": _CHECKPOINT_SCHEMA,
         "job_run_id": job.job_run_id,
         "model_run_id": job.model_run_id,
@@ -1321,21 +1419,149 @@ def _write_checkpoint(
         "total_md_steps": total_steps,
         "segments": [segment.to_dict() for segment in segments],
         "pending": None if pending is None else dict(pending),
+        "abandoned": [dict(item) for item in abandoned],
     }
-    atomic_write_text(path, dumps(payload), encoding="utf-8")
 
 
-def _load_checkpoint(
+def _segment_directory_is_allowed(
     path: Path,
+    *,
+    job: MaterializedJob,
+    current_attempt_directory: Path,
+    segment_id: str,
+    allow_missing: bool = False,
+) -> bool:
+    current_component = Path(path.anchor) if path.is_absolute() else Path()
+    for component in path.parts[1:] if path.is_absolute() else path.parts:
+        current_component = current_component / component
+        if current_component.is_symlink():
+            raise StateError("preparation checkpoint segment path contains a symlink")
+    if path.is_symlink() or (not path.exists() and not allow_missing) or (
+        path.exists() and not path.is_dir()
+    ):
+        return False
+    attempts_root = (job.working_directory / "attempts").resolve()
+    current_attempt = current_attempt_directory.resolve()
+    if current_attempt.parent != attempts_root:
+        raise StateError("preparation attempt directory is outside the scientific job")
+    if path.name != segment_id or path.parent.name != "preparation_segments":
+        return False
+    attempt_directory = path.parent.parent
+    if attempt_directory.parent.resolve() != attempts_root:
+        return False
+    try:
+        attempt_number = int(attempt_directory.name.removeprefix("attempt_"))
+        current_number = int(current_attempt.name.removeprefix("attempt_"))
+    except ValueError as exc:
+        raise StateError("preparation attempt directory name is malformed") from exc
+    if attempt_number < 0 or attempt_number > current_number:
+        return False
+    return True
+
+
+def _descriptor_from_segment(segment: PreparationSegment) -> dict[str, object]:
+    return {
+        "segment_id": segment.segment_id,
+        "directory": str(segment.directory),
+        "phase": segment.phase,
+        "temperature_K": segment.temperature_K,
+        "mode": segment.mode,
+        "seed": segment.seed,
+        "steps": segment.steps,
+        "input_geometry_sha256": segment.input_geometry_sha256,
+    }
+
+
+def _validate_descriptor(
+    value: Mapping[str, object],
+    *,
+    job: MaterializedJob,
+    settings: MeltingPreparationSettings,
+    current_attempt_directory: Path,
+    seen_directories: set[Path],
+    allow_missing: bool = False,
+) -> dict[str, object]:
+    required = {
+        "segment_id",
+        "directory",
+        "phase",
+        "temperature_K",
+        "mode",
+        "seed",
+        "steps",
+        "input_geometry_sha256",
+    }
+    if set(value) != required:
+        raise StateError("preparation checkpoint descriptor fields are not exact")
+    segment_id = value["segment_id"]
+    directory_value = value["directory"]
+    if (
+        not isinstance(segment_id, str)
+        or not segment_id.strip()
+        or not isinstance(directory_value, str)
+    ):
+        raise StateError("preparation checkpoint descriptor identity is malformed")
+    directory = Path(directory_value)
+    if not directory.is_absolute():
+        raise StateError("preparation checkpoint descriptor path must be absolute")
+    if not _segment_directory_is_allowed(
+        directory,
+        job=job,
+        current_attempt_directory=current_attempt_directory,
+        segment_id=segment_id,
+        allow_missing=allow_missing,
+    ):
+        raise StateError("preparation checkpoint descriptor path is not an allowed segment path")
+    resolved = directory.resolve()
+    if resolved in seen_directories:
+        raise StateError("preparation checkpoint reuses a physical segment directory")
+    seen_directories.add(resolved)
+    if (
+        not isinstance(value["phase"], str)
+        or not value["phase"].strip()
+        or not isinstance(value["mode"], str)
+        or not value["mode"].strip()
+    ):
+        raise StateError("preparation checkpoint descriptor phase/mode is malformed")
+    if value["mode"] not in {"iso", "aniso", "z", "nvt"}:
+        raise StateError("preparation checkpoint descriptor mode is invalid")
+    if (
+        isinstance(value["seed"], bool)
+        or not isinstance(value["seed"], int)
+        or value["seed"] < 0
+        or value["steps"] != settings.segment_steps
+    ):
+        raise StateError("preparation checkpoint descriptor budget is invalid")
+    temperature = _finite(value["temperature_K"], "preparation descriptor temperature")
+    if temperature <= 0.0 or not isinstance(value["input_geometry_sha256"], str):
+        raise StateError("preparation checkpoint descriptor is invalid")
+    _sha256(value["input_geometry_sha256"], "preparation descriptor input geometry")
+    return dict(value)
+
+
+def load_preparation_checkpoint(
+    payload: Mapping[str, object] | None,
     *,
     job: MaterializedJob,
     settings: MeltingPreparationSettings,
     source_hashes: Mapping[str, str],
-) -> tuple[list[PreparationSegment], int]:
-    if not path.is_file() or path.is_symlink():
-        raise StateError("melting preparation checkpoint is not a regular file")
-    payload = read_json_object(path, error_type=StateError)
-    if payload.get("schema_version") != _CHECKPOINT_SCHEMA:
+    current_attempt_directory: Path,
+) -> tuple[list[PreparationSegment], int, dict[str, object] | None, list[dict[str, object]]]:
+    if payload is None:
+        return [], 0, None, []
+    if not isinstance(payload, Mapping):
+        raise StateError("melting preparation checkpoint is not an object")
+    if set(payload) != {
+        "schema_version",
+        "job_run_id",
+        "model_run_id",
+        "settings_sha256",
+        "source_hashes",
+        "total_md_steps",
+        "segments",
+        "pending",
+        "abandoned",
+    } or payload.get("schema_version") != _CHECKPOINT_SCHEMA:
         raise StateError("unsupported melting preparation checkpoint schema")
     if (
         payload.get("job_run_id") != job.job_run_id
@@ -1344,25 +1570,86 @@ def _load_checkpoint(
         or payload.get("source_hashes") != dict(source_hashes)
     ):
         raise StateError("melting preparation checkpoint identity differs")
-    pending = payload.get("pending")
-    if pending is not None:
-        if not isinstance(pending, Mapping):
-            raise StateError("melting preparation checkpoint pending record is malformed")
-        directory = Path(pending["directory"])
-        if not (_segment_summary_path(directory).is_file()):
-            raise StateError("pending preparation segment is incomplete and cannot be reused")
+    pending_value = payload.get("pending")
+    abandoned_value = payload.get("abandoned")
+    if abandoned_value is None or not isinstance(abandoned_value, list):
+        raise StateError("melting preparation checkpoint abandoned records are malformed")
+    seen_directories: set[Path] = set()
+    abandoned = [
+        _validate_descriptor(
+            item,
+            job=job,
+            settings=settings,
+            current_attempt_directory=current_attempt_directory,
+            seen_directories=seen_directories,
+            allow_missing=True,
+        )
+        for item in abandoned_value
+        if isinstance(item, Mapping)
+    ]
+    if len(abandoned) != len(abandoned_value):
+        raise StateError("preparation checkpoint abandoned record is malformed")
+    descriptor_ids = [str(item["segment_id"]) for item in abandoned]
+    if len(set(descriptor_ids)) != len(descriptor_ids):
+        raise StateError("preparation checkpoint segment IDs are not unique")
+    for descriptor in abandoned:
+        if int(descriptor["seed"]) != _segment_seed(settings, str(descriptor["segment_id"])):
+            raise StateError("preparation checkpoint abandoned seed is not deterministic")
     raw_segments = payload.get("segments")
     if not isinstance(raw_segments, list):
         raise StateError("melting preparation checkpoint segments are malformed")
+    if any(not isinstance(item, Mapping) for item in raw_segments):
+        raise StateError("melting preparation checkpoint segment is malformed")
     segments = [PreparationSegment.from_mapping(item) for item in raw_segments]
     total = payload.get("total_md_steps")
     if isinstance(total, bool) or not isinstance(total, int) or total < 0:
         raise StateError("melting preparation checkpoint MD budget is malformed")
     if total > settings.max_total_preparation_md_steps:
         raise StateError("melting preparation checkpoint exceeds the MD budget")
+    segment_ids: set[str] = set(descriptor_ids)
     for segment in segments:
-        _verify_segment_artifacts(segment)
-    return segments, total
+        if segment.segment_id in segment_ids:
+            raise StateError("preparation checkpoint segment IDs are not unique")
+        segment_ids.add(segment.segment_id)
+        descriptor = _validate_descriptor(
+            _descriptor_from_segment(segment),
+            job=job,
+            settings=settings,
+            current_attempt_directory=current_attempt_directory,
+            seen_directories=seen_directories,
+        )
+        if segment.seed != descriptor["seed"]:
+            raise StateError("preparation checkpoint segment descriptor differs")
+        _verify_segment_artifacts(
+            segment,
+            settings=settings,
+            expected_nep_sha256=source_hashes["nep.txt"],
+        )
+        if segment.seed != _segment_seed(settings, segment.segment_id):
+            raise StateError("preparation checkpoint segment seed is not deterministic")
+    pending = None
+    if pending_value is not None:
+        if not isinstance(pending_value, Mapping):
+            raise StateError("melting preparation checkpoint pending record is malformed")
+        pending = _validate_descriptor(
+            pending_value,
+            job=job,
+            settings=settings,
+            current_attempt_directory=current_attempt_directory,
+            seen_directories=seen_directories,
+            allow_missing=True,
+        )
+        if str(pending["segment_id"]) in segment_ids:
+            raise StateError("preparation checkpoint pending segment ID is duplicated")
+        if int(pending["seed"]) != _segment_seed(settings, str(pending["segment_id"])):
+            raise StateError("preparation checkpoint pending seed is not deterministic")
+        segment_ids.add(str(pending["segment_id"]))
+    expected_total = settings.segment_steps * (
+        len(segments) + len(abandoned) + int(pending is not None)
+    )
+    if total != expected_total:
+        raise StateError("preparation checkpoint charged-step invariant is invalid")
+    return segments, total, pending, abandoned
 
 
 def _undetermined_summary(
@@ -1376,7 +1663,15 @@ def _undetermined_summary(
     total_steps: int,
     probes: Sequence[Mapping[str, object]],
     geometry: Mapping[str, object],
+    abandoned: Sequence[Mapping[str, object]] = (),
 ) -> None:
+    complete_hashes = dict(source_hashes)
+    for segment in segments:
+        summary = _segment_summary_path(segment.directory)
+        if summary.is_file():
+            complete_hashes[f"segments/{segment.segment_id}/segment_summary.json"] = _required_hash(
+                summary, "segment summary"
+            )
     atomic_write_text(
         path,
         dumps(
@@ -1387,10 +1682,12 @@ def _undetermined_summary(
                 "job_run_id": job.job_run_id,
                 "model_run_id": job.model_run_id,
                 "settings_sha256": settings.settings_sha256,
-                "source_hashes": dict(source_hashes),
+                "source_hashes": complete_hashes,
                 "total_md_steps": total_steps,
+                "total_charged_steps": total_steps,
                 "probes": list(probes),
                 "segments": [segment.to_dict() for segment in segments],
+                "abandoned": [dict(item) for item in abandoned],
                 "geometry": dict(geometry),
             }
         ),
@@ -1431,16 +1728,34 @@ def _prepare_equilibrium(
         if expected_key != job.key:
             raise MlipError("equilibrium protocol does not match its phase evidence")
     else:
+        if job.key.canonical != "gpumd:two_phase_melting:v2":
+            raise StateError("automatic preparation requires the v2 melting job")
         phase = automatic_metadata.get("phase")
         seed_hash = automatic_metadata.get("seed_artifact_sha256")
         seed_id = automatic_metadata.get("seed_structure_id")
+        equilibrium_job_run_id = automatic_metadata.get("equilibrium_job_run_id")
+        seed_frame_index = automatic_metadata.get("seed_frame_index")
         raw_repeats = automatic_metadata.get("repeats")
         if (
             not isinstance(phase, str)
             or phase not in {"bcc", "fcc", "hcp"}
             or not isinstance(seed_hash, str)
-            or not isinstance(seed_id, str)
-            or not isinstance(raw_repeats, (list, tuple))
+        ):
+            raise MlipError("automatic equilibrium provenance is incomplete")
+        if (
+            not isinstance(seed_id, str)
+            or not seed_id.strip()
+            or not isinstance(equilibrium_job_run_id, str)
+            or not equilibrium_job_run_id.strip()
+            or not isinstance(seed_frame_index, int)
+            or isinstance(seed_frame_index, bool)
+            or seed_frame_index < 0
+            or not isinstance(seed_hash, str)
+        ):
+            raise MlipError("automatic equilibrium provenance is incomplete")
+        _sha256(seed_hash, "seed_artifact_sha256")
+        if (
+            not isinstance(raw_repeats, (list, tuple))
             or len(raw_repeats) != 3
             or any(
                 isinstance(value, bool) or not isinstance(value, int) or value < 1
@@ -1452,8 +1767,23 @@ def _prepare_equilibrium(
     symbols = initial.get_chemical_symbols()
     if len(set(symbols)) != 1:
         raise MlipError("melting preparation requires a unary equilibrium seed")
-    relaxed_path = _regular_file(attempt_directory / "relaxed.xyz", "completed relaxed equilibrium")
-    relaxed = _read_frames(relaxed_path, "completed relaxed equilibrium")[-1]
+    if automatic_metadata is None:
+        relaxed_path = _regular_file(
+            attempt_directory / "relaxed.xyz", "completed relaxed equilibrium"
+        )
+        relaxed = _read_frames(relaxed_path, "completed relaxed equilibrium")[-1]
+    else:
+        # v2's materialized model_xyz is the already verified relaxed output.
+        # The original seed metadata is bound separately in equilibrium.json.
+        relaxed_path = attempt_model
+        relaxed = _read_one_structure(relaxed_path, "automatic relaxed equilibrium")
+        if (
+            automatic_metadata.get("model_run_id") != job.model_run_id
+            or automatic_metadata.get("relaxed_output_sha256")
+            != job.input_sha256["model_xyz"]
+            or automatic_metadata.get("relaxed_structure_sha256") != _structure_hash(relaxed)
+        ):
+            raise StateError("automatic equilibrium input differs from bound provenance")
     if len(relaxed) != len(initial) or relaxed.get_chemical_symbols() != symbols:
         raise MlipError("relaxed equilibrium changes atom count or species order")
     _orthorhombic_lengths(relaxed, "relaxed equilibrium")
@@ -1473,6 +1803,8 @@ def _prepare_equilibrium(
             (target_lateral, target_lateral, target_z), perpendicular_heights
         )
     )
+    if 2 * len(relaxed) * math.prod(needed) > settings.max_atoms:
+        raise _BoundedUndetermined("replicated_coexistence_geometry_exceeds_atom_budget")
     bulk = relaxed.repeat(needed)
     bulk_heights = cell_perpendicular_heights_angstrom(bulk.cell.array)
     if (
@@ -1514,7 +1846,9 @@ def prepare_coexistence(
     *,
     gpumd_command: tuple[str, ...],
     settings: MeltingPreparationSettings,
-    equilibrium_metadata: Mapping[str, object] | None = None,
+    equilibrium_metadata: Mapping[str, object] | None,
+    checkpoint_state: Mapping[str, object] | None,
+    save_checkpoint: Callable[[dict[str, object]], None],
 ) -> PreparedMeltingSlab | None:
     """Prepare verified pure-element references and a coexistence slab.
 
@@ -1541,12 +1875,31 @@ def prepare_coexistence(
             automatic_metadata=equilibrium_metadata,
         )
     except _BoundedUndetermined as exc:
+        early_source_hashes = {
+            "equilibrium_model.xyz": job.input_sha256["model_xyz"],
+            "equilibrium_relaxed.xyz": job.input_sha256["model_xyz"],
+            "nep.txt": job.input_sha256["nep_txt"],
+            "equilibrium_job_manifest.json": job.manifest_sha256,
+            "preparation_settings.json": settings.settings_sha256,
+        }
+        save_checkpoint(
+            preparation_checkpoint_payload(
+                job=job,
+                settings=settings,
+                source_hashes=early_source_hashes,
+                total_steps=0,
+                segments=(),
+                pending=None,
+                abandoned=(),
+            )
+        )
         _undetermined_summary(
             summary_path,
             job=job,
             settings=settings,
             source_hashes={
                 "equilibrium_model.xyz": job.input_sha256["model_xyz"],
+                "equilibrium_relaxed.xyz": job.input_sha256["model_xyz"],
                 "nep.txt": job.input_sha256["nep_txt"],
                 "equilibrium_job_manifest.json": job.manifest_sha256,
                 "preparation_settings.json": settings.settings_sha256,
@@ -1570,6 +1923,8 @@ def prepare_coexistence(
         "element": context.element,
         "cutoff_A": context.cutoff_A,
         "seed_q6_cutoff_A": context.seed_q6_cutoff_A,
+        "seed_volume_per_atom_A3": abs(float(np.linalg.det(context.bulk.cell.array)))
+        / len(context.bulk),
         "seed_nearest_neighbor_A": context.seed_nearest_neighbor_A,
         "seed_coordination": context.coordination,
         "seed_structure_id": context.seed_structure_id,
@@ -1582,6 +1937,17 @@ def prepare_coexistence(
         "max_atoms": settings.max_atoms,
     }
     if 2 * len(context.bulk) > settings.max_atoms:
+        save_checkpoint(
+            preparation_checkpoint_payload(
+                job=job,
+                settings=settings,
+                source_hashes=source_hashes,
+                total_steps=0,
+                segments=(),
+                pending=None,
+                abandoned=(),
+            )
+        )
         _undetermined_summary(
             summary_path,
             job=job,
@@ -1594,57 +1960,70 @@ def prepare_coexistence(
             geometry=geometry,
         )
         return None
-    if summary_path.is_file():
-        summary = read_json_object(summary_path, error_type=StateError)
-        if summary.get("status") == "prepared":
-            prepared = PreparedMeltingSlab.from_mapping(summary)
-            if prepared.preparation_summary_path.resolve() != summary_path.resolve():
-                raise StateError("prepared melting summary path identity changed")
-            if dict(prepared.geometry) != geometry:
-                raise StateError("prepared melting geometry provenance changed")
-            expected_base_hashes = {
-                "equilibrium_model.xyz": context.source_model_sha256,
-                "equilibrium_relaxed.xyz": context.relaxed_sha256,
-                "nep.txt": context.source_nep_sha256,
-                "equilibrium_job_manifest.json": job.manifest_sha256,
-                "preparation_settings.json": settings.settings_sha256,
-            }
-            for name, digest in expected_base_hashes.items():
-                if prepared.source_hashes.get(name) != digest:
-                    raise StateError(f"prepared melting source identity changed: {name}")
-            for name, digest in prepared.source_hashes.items():
-                if name in {
-                    "equilibrium_model.xyz",
-                    "equilibrium_relaxed.xyz",
-                    "nep.txt",
-                    "equilibrium_job_manifest.json",
-                    "preparation_settings.json",
-                }:
-                    continue
-                if name.startswith("segments/"):
-                    segment_name = Path(name).parts[1]
-                    source = (
-                        attempt_directory
-                        / "preparation_segments"
-                        / segment_name
-                        / "segment_summary.json"
-                    )
-                else:
-                    source = attempt_directory / name
-                if _required_hash(source, name) != digest:
-                    raise StateError(f"prepared melting artifact changed: {name}")
-            return prepared
-    checkpoint_path = attempt_directory / "preparation_checkpoint.json"
-    segments: list[PreparationSegment] = []
-    total_steps = 0
-    if checkpoint_path.exists():
-        segments, total_steps = _load_checkpoint(
-            checkpoint_path,
-            job=job,
-            settings=settings,
-            source_hashes=source_hashes,
-        )
+    segments, total_steps, pending, abandoned = load_preparation_checkpoint(
+        checkpoint_state,
+        job=job,
+        settings=settings,
+        source_hashes=source_hashes,
+        current_attempt_directory=attempt_directory,
+    )
+    if pending is not None:
+        pending_directory = Path(str(pending["directory"]))
+        pending_summary = _segment_summary_path(pending_directory)
+        if pending_summary.is_file():
+            adopted = PreparationSegment.from_mapping(
+                read_json_object(pending_summary, error_type=StateError)
+            )
+            if _descriptor_from_segment(adopted) != pending:
+                raise StateError("pending preparation segment descriptor differs from its summary")
+            _verify_segment_artifacts(
+                adopted,
+                settings=settings,
+                expected_nep_sha256=source_hashes["nep.txt"],
+            )
+            segments.append(adopted)
+            pending = None
+            save_checkpoint(
+                preparation_checkpoint_payload(
+                    job=job,
+                    settings=settings,
+                    source_hashes=source_hashes,
+                    total_steps=total_steps,
+                    segments=segments,
+                    pending=None,
+                    abandoned=abandoned,
+                )
+            )
+        else:
+            abandoned.append(dict(pending))
+            pending = None
+            save_checkpoint(
+                preparation_checkpoint_payload(
+                    job=job,
+                    settings=settings,
+                    source_hashes=source_hashes,
+                    total_steps=total_steps,
+                    segments=segments,
+                    pending=None,
+                    abandoned=abandoned,
+                )
+            )
     segment_by_id = {segment.segment_id: segment for segment in segments}
+    replayed_ids: set[str] = set()
+    visited_ids: set[str] = set()
+
+    def save_state() -> None:
+        save_checkpoint(
+            preparation_checkpoint_payload(
+                job=job,
+                settings=settings,
+                source_hashes=source_hashes,
+                total_steps=total_steps,
+                segments=segments,
+                pending=None,
+                abandoned=abandoned,
+            )
+        )
     probes: list[dict[str, object]] = []
 
     def run_segment(
@@ -1658,37 +2037,65 @@ def prepare_coexistence(
         existing = segment_by_id.get(segment_id)
         directory = attempt_directory / "preparation_segments" / segment_id
         if existing is not None:
-            if existing.directory.resolve() != directory.resolve():
-                raise StateError("preparation segment directory identity changed")
+            if directory.exists() and directory.resolve() != existing.directory.resolve():
+                raise StateError(
+                    "replayed preparation segment has an untracked current-attempt path"
+                )
             if existing.input_geometry_sha256 != _structure_hash(input_atoms):
                 raise StateError("reused preparation segment input geometry identity differs")
-            _verify_segment_artifacts(existing)
-            existing_output = _read_one_structure(directory / "restart.xyz", "preparation restart")
+            if existing.phase != phase or existing.mode != mode or not math.isclose(
+                existing.temperature_K, temperature, rel_tol=0.0, abs_tol=1.0e-12
+            ):
+                raise StateError("replayed preparation segment descriptor differs")
+            expected_seed = _segment_seed(settings, segment_id)
+            if existing.seed != expected_seed or existing.steps != settings.segment_steps:
+                raise StateError("replayed preparation segment seed or budget differs")
+            _verify_segment_artifacts(
+                existing,
+                settings=settings,
+                expected_nep_sha256=context.source_nep_sha256,
+            )
+            replayed_ids.add(segment_id)
+            visited_ids.add(segment_id)
+            existing_output = _read_one_structure(
+                existing.directory / "restart.xyz", "preparation restart"
+            )
             if context.phase == "hcp" and phase in {"bulk", "solid", "coexistence"}:
                 _validate_hcp_basal_symmetry(existing_output, "HCP preparation restart")
             return existing, existing_output
         if total_steps + settings.segment_steps > settings.max_total_preparation_md_steps:
             raise _BoundedUndetermined("preparation_MD_budget_exhausted")
+        if directory.exists():
+            if (
+                directory.is_symlink()
+                or not directory.is_dir()
+                or not _segment_summary_path(directory).is_file()
+            ):
+                raise StateError("untracked preparation segment path is partial or invalid")
+            raise StateError("untracked preparation segment cannot be reused")
         next_total_steps = total_steps + settings.segment_steps
         seed = _segment_seed(settings, segment_id)
         input_hash = _structure_hash(input_atoms)
-        _write_checkpoint(
-            checkpoint_path,
-            job=job,
-            settings=settings,
-            source_hashes=source_hashes,
-            total_steps=next_total_steps,
-            segments=segments,
-            pending={
-                "segment_id": segment_id,
-                "directory": str(directory),
-                "phase": phase,
-                "temperature_K": temperature,
-                "mode": mode,
-                "seed": seed,
-                "steps": settings.segment_steps,
-                "input_geometry_sha256": input_hash,
-            },
+        descriptor = {
+            "segment_id": segment_id,
+            "directory": str(directory),
+            "phase": phase,
+            "temperature_K": temperature,
+            "mode": mode,
+            "seed": seed,
+            "steps": settings.segment_steps,
+            "input_geometry_sha256": input_hash,
+        }
+        save_checkpoint(
+            preparation_checkpoint_payload(
+                job=job,
+                settings=settings,
+                source_hashes=source_hashes,
+                total_steps=next_total_steps,
+                segments=segments,
+                pending=descriptor,
+                abandoned=abandoned,
+            )
         )
         segment = execute_preparation_segment(
             input_atoms,
@@ -1709,15 +2116,18 @@ def prepare_coexistence(
             _validate_hcp_basal_symmetry(output, "HCP preparation restart")
         segments.append(segment)
         segment_by_id[segment_id] = segment
+        visited_ids.add(segment_id)
         total_steps = next_total_steps
-        _write_checkpoint(
-            checkpoint_path,
-            job=job,
-            settings=settings,
-            source_hashes=source_hashes,
-            total_steps=total_steps,
-            segments=segments,
-            pending=None,
+        save_checkpoint(
+            preparation_checkpoint_payload(
+                job=job,
+                settings=settings,
+                source_hashes=source_hashes,
+                total_steps=total_steps,
+                segments=segments,
+                pending=None,
+                abandoned=abandoned,
+            )
         )
         return segment, output
 
@@ -1743,6 +2153,7 @@ def prepare_coexistence(
                 "nvt",
                 equilibrated,
             )
+            save_state()
             evidence = _classify_phase_trajectory(
                 nvt_segment.directory / "trajectory.xyz",
                 equilibrated,
@@ -1754,9 +2165,23 @@ def prepare_coexistence(
                 settings=settings,
                 preliminary=True,
             )
+            prior_evidence = segment_by_id[nvt_segment.segment_id].evidence
+            if prior_evidence is not None and prior_evidence.to_dict() != evidence.to_dict():
+                raise StateError("replayed preparation evidence differs from the journal")
             nvt_segment = _attach_segment_evidence(nvt_segment, evidence)
             segments[segments.index(segment_by_id[nvt_segment.segment_id])] = nvt_segment
             segment_by_id[nvt_segment.segment_id] = nvt_segment
+            save_state()
+            if not _temperature_evidence_is_acceptable(evidence, temperature, settings):
+                evidence = replace(
+                    evidence,
+                    classification="indeterminate",
+                    reason="measured_temperature_outside_requested_tolerance",
+                )
+                nvt_segment = _attach_segment_evidence(nvt_segment, evidence)
+                segments[segments.index(segment_by_id[nvt_segment.segment_id])] = nvt_segment
+                segment_by_id[nvt_segment.segment_id] = nvt_segment
+                save_state()
             probes.append(
                 {
                     "temperature_K": temperature,
@@ -1782,7 +2207,6 @@ def prepare_coexistence(
             liquid_probe[2].temperature_K,
             settings.max_preparation_candidates,
         )
-        selected: tuple[Any, ...] | None = None
         for candidate_index, temperature in enumerate(candidate_temperatures, start=1):
             solid_mode = "aniso" if context.phase == "hcp" else "iso"
             _solid_eq_segment, solid_eq = run_segment(
@@ -1799,6 +2223,7 @@ def prepare_coexistence(
                 "nvt",
                 solid_eq,
             )
+            save_state()
             solid_evidence = _classify_phase_trajectory(
                 solid_nvt_segment.directory / "trajectory.xyz",
                 solid_eq,
@@ -1810,12 +2235,21 @@ def prepare_coexistence(
                 settings=settings,
                 preliminary=True,
             )
+            prior_evidence = segment_by_id[solid_nvt_segment.segment_id].evidence
+            if prior_evidence is not None and prior_evidence.to_dict() != solid_evidence.to_dict():
+                raise StateError("replayed solid evidence differs from the journal")
             solid_nvt_segment = _attach_segment_evidence(solid_nvt_segment, solid_evidence)
             segments[segments.index(segment_by_id[solid_nvt_segment.segment_id])] = (
                 solid_nvt_segment
             )
             segment_by_id[solid_nvt_segment.segment_id] = solid_nvt_segment
-            if solid_evidence.classification != "solid":
+            save_state()
+            if (
+                solid_evidence.classification != "solid"
+                or not _temperature_evidence_is_acceptable(
+                    solid_evidence, temperature, settings
+                )
+            ):
                 continue
             try:
                 liquid_matched = _match_liquid_lateral_cell(
@@ -1839,6 +2273,7 @@ def prepare_coexistence(
                 "nvt",
                 liquid_eq,
             )
+            save_state()
             liquid_evidence = _classify_phase_trajectory(
                 liquid_nvt_segment.directory / "trajectory.xyz",
                 liquid_eq,
@@ -1850,27 +2285,39 @@ def prepare_coexistence(
                 settings=settings,
                 preliminary=True,
             )
+            prior_evidence = segment_by_id[liquid_nvt_segment.segment_id].evidence
+            if prior_evidence is not None and prior_evidence.to_dict() != liquid_evidence.to_dict():
+                raise StateError("replayed liquid evidence differs from the journal")
             liquid_nvt_segment = _attach_segment_evidence(liquid_nvt_segment, liquid_evidence)
             segments[segments.index(segment_by_id[liquid_nvt_segment.segment_id])] = (
                 liquid_nvt_segment
             )
             segment_by_id[liquid_nvt_segment.segment_id] = liquid_nvt_segment
-            if liquid_evidence.classification != "liquid":
-                continue
+            save_state()
             if (
-                max(
+                liquid_evidence.classification != "liquid"
+                or not _temperature_evidence_is_acceptable(
+                    liquid_evidence, temperature, settings
+                )
+            ):
+                continue
+            pressure_limit = settings.max_mean_pressure_error_GPa
+            if (
+                solid_evidence.pressure_error_GPa > pressure_limit
+                or liquid_evidence.pressure_error_GPa > pressure_limit
+                or max(
                     abs(a - b)
                     for a, b in zip(
                         solid_evidence.pressure_components_GPa,
                         liquid_evidence.pressure_components_GPa,
                     )
                 )
-                > settings.max_mean_pressure_error_GPa
+                > pressure_limit
             ):
                 continue
             try:
                 (
-                    candidate_cutoff,
+                    _candidate_cutoff,
                     candidate_threshold,
                     candidate_overlap,
                     candidate_solid,
@@ -1884,74 +2331,122 @@ def prepare_coexistence(
                     temperature_K=temperature,
                     settings=settings,
                 )
-            except MlipError:
+            except MlipError as exc:
+                if str(exc) not in {
+                    "common-temperature Q6 calibration has reversed medians",
+                    "common-temperature Q6 calibration has no score range",
+                    "calibrated solid/liquid Q6 distributions overlap beyond the policy limit",
+                }:
+                    raise
                 continue
             if (
                 candidate_solid.classification != "solid"
                 or candidate_liquid.classification != "liquid"
+                or not _temperature_evidence_is_acceptable(
+                    candidate_solid, temperature, settings
+                )
+                or not _temperature_evidence_is_acceptable(
+                    candidate_liquid, temperature, settings
+                )
+                or candidate_solid.pressure_error_GPa > pressure_limit
+                or candidate_liquid.pressure_error_GPa > pressure_limit
+                or max(
+                    abs(a - b)
+                    for a, b in zip(
+                        candidate_solid.pressure_components_GPa,
+                        candidate_liquid.pressure_components_GPa,
+                    )
+                )
+                > pressure_limit
             ):
                 continue
-            selected = (
+            solid_atoms = _read_frames(
+                solid_nvt_segment.directory / "trajectory.xyz", "verified solid production"
+            )[-1].copy()
+            liquid_atoms = _read_frames(
+                liquid_nvt_segment.directory / "trajectory.xyz", "verified liquid production"
+            )[-1].copy()
+            solid_lengths = _orthorhombic_lengths(solid_atoms, "verified solid")
+            liquid_lengths = _orthorhombic_lengths(liquid_atoms, "verified liquid")
+            if not np.allclose(
+                solid_lengths[:2], liquid_lengths[:2], rtol=0.0, atol=1.0e-7
+            ):
+                continue
+            if len(solid_atoms) + len(liquid_atoms) > settings.max_atoms:
+                raise _BoundedUndetermined("coexistence_slab_exceeds_atom_budget")
+            try:
+                slab, translation, seam_distances = _select_interface_join(
+                    solid_atoms,
+                    liquid_atoms,
+                    settings=settings,
+                    seed_nearest_neighbor_A=context.seed_nearest_neighbor_A,
+                )
+            except _BoundedUndetermined:
+                continue
+            slab_segment, _ = run_segment(
+                f"candidate_{candidate_index:02d}_coexistence_equilibrate",
+                "coexistence",
                 temperature,
-                solid_nvt_segment,
-                solid_eq,
-                solid_evidence,
-                liquid_nvt_segment,
-                liquid_eq,
-                liquid_evidence,
-                candidate_cutoff,
-                candidate_threshold,
-                candidate_overlap,
-                candidate_solid,
-                candidate_liquid,
+                "aniso" if context.phase == "hcp" else "iso",
+                slab,
             )
+            final_slab = _read_frames(
+                slab_segment.directory / "trajectory.xyz", "coexistence trajectory"
+            )[-1].copy()
+            slab_cutoff = _scaled_q6_cutoff(
+                context.bulk, final_slab, context.seed_q6_cutoff_A
+            )
+            try:
+                labels = _validate_final_slab(
+                    final_slab,
+                    seed_reference=context.bulk,
+                    seed_cutoff_A=context.seed_q6_cutoff_A,
+                    coordination=coordination,
+                    cutoff=slab_cutoff,
+                    threshold=candidate_threshold,
+                )
+            except _BoundedUndetermined:
+                continue
+            if not labels.any() or labels.all():
+                continue
+            _, _, slab_pressure_error, slab_temperature, _ = _read_thermo(
+                slab_segment.directory / "thermo.out"
+            )
+            if (
+                slab_pressure_error > pressure_limit
+                or abs(slab_temperature - temperature) / temperature
+                > settings.max_mean_temperature_error_fraction
+            ):
+                continue
+            cutoff = slab_cutoff
+            calibrated_threshold = candidate_threshold
+            classifier_overlap = candidate_overlap
+            calibrated_solid = candidate_solid
+            calibrated_liquid = candidate_liquid
+            slab_solid_fraction = float(np.mean(labels))
             break
-        if selected is None:
-            raise _BoundedUndetermined("no_common_temperature_phase_overlap")
-        (
-            temperature,
-            _solid_segment,
-            solid_atoms,
-            _solid_evidence,
-            _liquid_segment,
-            liquid_atoms,
-            _liquid_evidence,
-            cutoff,
-            calibrated_threshold,
-            classifier_overlap,
-            calibrated_solid,
-            calibrated_liquid,
-        ) = selected
-        matched_liquid = _match_liquid_lateral_cell(solid_atoms, liquid_atoms, settings)
-        slab, translation, seam_distances = _select_interface_join(
-            solid_atoms,
-            matched_liquid,
-            settings=settings,
-            seed_nearest_neighbor_A=context.seed_nearest_neighbor_A,
+        else:
+            raise _BoundedUndetermined("no_verified_common_temperature_coexistence")
+        if not replayed_ids.issubset(visited_ids) or set(segment_by_id) != visited_ids:
+            raise StateError("completed preparation segment lies outside the replayed sequence")
+        geometry.update(
+            {
+                "solid_nvt_segment_id": solid_nvt_segment.segment_id,
+                "liquid_nvt_segment_id": liquid_nvt_segment.segment_id,
+                "coexistence_segment_id": slab_segment.segment_id,
+                "solid_temperature_mean_K": calibrated_solid.thermo_temperature_mean_K,
+                "liquid_temperature_mean_K": calibrated_liquid.thermo_temperature_mean_K,
+                "coexistence_temperature_mean_K": slab_temperature,
+                "coexistence_pressure_error_GPa": slab_pressure_error,
+                "solid_phase_fraction": slab_solid_fraction,
+                "liquid_phase_fraction": 1.0 - slab_solid_fraction,
+                "calibrated_cutoff_A": cutoff,
+                "calibrated_threshold": calibrated_threshold,
+                "classifier_overlap": classifier_overlap,
+                "interface_translation_fractional": list(translation),
+                "interface_separation_A": list(seam_distances),
+            }
         )
-        if 2 * len(solid_atoms) > settings.max_atoms:
-            raise _BoundedUndetermined("coexistence_slab_exceeds_atom_budget")
-        slab_segment, _prepared_slab = run_segment(
-            "coexistence_equilibrate",
-            "coexistence",
-            temperature,
-            "aniso" if context.phase == "hcp" else "iso",
-            slab,
-        )
-        slab_frames = _read_frames(
-            slab_segment.directory / "trajectory.xyz", "coexistence trajectory"
-        )
-        final_slab = slab_frames[-1]
-        labels = _validate_final_slab(
-            final_slab,
-            seed_reference=context.bulk,
-            seed_cutoff_A=context.seed_q6_cutoff_A,
-            coordination=coordination,
-            cutoff=_scaled_q6_cutoff(context.bulk, final_slab, context.seed_q6_cutoff_A),
-            threshold=calibrated_threshold,
-        )
-        if not labels.any() or labels.all():
-            raise _BoundedUndetermined("coexistence_snapshot_does_not_contain_both_phases")
         final_slab.info.update(
             {
                 "preparation_temperature_K": temperature,
@@ -2007,12 +2502,21 @@ def prepare_coexistence(
             liquid_evidence=calibrated_liquid,
             segments=tuple(segments),
             preparation_summary_path=summary_path,
+            job_run_id=job.job_run_id,
+            model_run_id=str(job.model_run_id),
+            settings_sha256=settings.settings_sha256,
+            total_charged_steps=total_steps,
+            abandoned=tuple(abandoned),
             geometry=geometry,
             classifier_overlap=classifier_overlap,
         )
         atomic_write_text(summary_path, dumps(prepared.to_dict()), encoding="utf-8")
         return prepared
     except _BoundedUndetermined as exc:
+        if "visited_ids" in locals() and set(segment_by_id) != visited_ids:
+            raise StateError(
+                "completed preparation segment lies outside the replayed sequence"
+            ) from exc
         _undetermined_summary(
             summary_path,
             job=job,
@@ -2023,8 +2527,300 @@ def prepare_coexistence(
             total_steps=total_steps,
             probes=probes,
             geometry=geometry,
+            abandoned=abandoned,
         )
         return None
+
+
+def _validate_attempt_origin(path: Path, *, job: MaterializedJob, current_attempt: Path) -> None:
+    """Validate an artifact path before resolving it through the filesystem."""
+
+    current = Path(path.anchor) if path.is_absolute() else Path()
+    for component in path.parts[1:] if path.is_absolute() else path.parts:
+        current = current / component
+        if current.is_symlink():
+            raise StateError("preparation summary path contains a symlink")
+    if not path.is_absolute() or path.is_symlink():
+        raise StateError("preparation summary path is not an allowed absolute path")
+    attempts_root = (job.working_directory / "attempts").resolve()
+    origin = path.parent
+    if origin.name.startswith("attempt_") and origin.parent.resolve() == attempts_root:
+        try:
+            origin_number = int(origin.name.removeprefix("attempt_"))
+            current_number = int(current_attempt.resolve().name.removeprefix("attempt_"))
+        except ValueError as exc:
+            raise StateError("preparation summary attempt directory name is malformed") from exc
+        if origin_number < 0 or origin_number > current_number:
+            raise StateError("preparation summary belongs to an invalid attempt")
+        return
+    raise StateError("preparation summary is outside the scientific job attempts")
+
+
+def _summary_source_hashes(
+    job: MaterializedJob,
+    settings: MeltingPreparationSettings,
+    segments: Sequence[PreparationSegment],
+) -> dict[str, str]:
+    expected = {
+        "equilibrium_model.xyz": job.input_sha256["model_xyz"],
+        "equilibrium_relaxed.xyz": job.input_sha256["model_xyz"],
+        "nep.txt": job.input_sha256["nep_txt"],
+        "equilibrium_job_manifest.json": job.manifest_sha256,
+        "preparation_settings.json": settings.settings_sha256,
+    }
+    expected.update(
+        {
+            f"segments/{segment.segment_id}/segment_summary.json": _required_hash(
+                _segment_summary_path(segment.directory), "segment summary"
+            )
+            for segment in segments
+        }
+    )
+    return expected
+
+
+def verify_preparation_summary(
+    job: MaterializedJob,
+    attempt_directory: Path,
+    summary_path: Path,
+    expected_sha256: str,
+    settings: MeltingPreparationSettings,
+    checkpoint_state: Mapping[str, object] | None,
+) -> PreparedMeltingSlab | None:
+    """Verify a published preparation summary and all of its raw evidence."""
+
+    verify_materialized_job(job)
+    attempt_directory = Path(attempt_directory)
+    if attempt_directory.is_symlink() or not attempt_directory.is_dir():
+        raise StateError("preparation verification attempt directory is invalid")
+    summary_path = Path(summary_path)
+    _validate_attempt_origin(summary_path, job=job, current_attempt=attempt_directory)
+    _regular_file(summary_path, "preparation summary")
+    if _required_hash(summary_path, "preparation summary") != _sha256(
+        expected_sha256, "expected preparation summary hash"
+    ):
+        raise StateError("preparation summary hash differs from the journal")
+    payload = read_json_object(summary_path, error_type=StateError)
+    if payload.get("schema_version") != _SUMMARY_SCHEMA:
+        raise StateError("unsupported preparation summary schema")
+    if (
+        payload.get("job_run_id") != job.job_run_id
+        or payload.get("model_run_id") != job.model_run_id
+        or payload.get("settings_sha256") != settings.settings_sha256
+    ):
+        raise StateError("preparation summary identity differs from the bound job")
+    raw_segments = payload.get("segments")
+    if not isinstance(raw_segments, list):
+        raise StateError("preparation summary segments are malformed")
+    if any(not isinstance(item, Mapping) for item in raw_segments):
+        raise StateError("preparation summary segment is malformed")
+    segments = [PreparationSegment.from_mapping(item) for item in raw_segments]
+    if len({segment.segment_id for segment in segments}) != len(segments):
+        raise StateError("preparation summary segment IDs are not unique")
+    base_source_hashes = _summary_source_hashes(job, settings, ())
+    source_hashes = payload.get("source_hashes")
+    if not isinstance(source_hashes, Mapping):
+        raise StateError("preparation summary source hashes are malformed")
+    for key, digest in source_hashes.items():
+        _sha256(digest, f"preparation summary source hash {key}")
+    expected_segment_keys = {
+        f"segments/{segment.segment_id}/segment_summary.json" for segment in segments
+    }
+    status = payload.get("status")
+    expected_output_keys = (
+        {"solid_reference.xyz", "liquid_reference.xyz", "two_phase.xyz"}
+        if status == "prepared"
+        else set()
+    )
+    for key, digest in base_source_hashes.items():
+        if source_hashes.get(key) != digest:
+            raise StateError(f"preparation summary base provenance differs: {key}")
+    expected_source_keys = set(base_source_hashes) | expected_segment_keys | expected_output_keys
+    if any(key not in expected_source_keys for key in source_hashes) or set(
+        source_hashes
+    ) != expected_source_keys:
+        raise StateError("preparation summary source hash keys are not exact")
+    expected_checkpoint_source_hashes = {
+        key: base_source_hashes[key]
+        for key in (
+            "equilibrium_model.xyz",
+            "equilibrium_relaxed.xyz",
+            "nep.txt",
+            "equilibrium_job_manifest.json",
+            "preparation_settings.json",
+        )
+    }
+    if checkpoint_state is None:
+        raise StateError("preparation summary has no nested preparation journal")
+    checkpoint_segments, checkpoint_total, pending, abandoned = load_preparation_checkpoint(
+        checkpoint_state,
+        job=job,
+        settings=settings,
+        source_hashes=expected_checkpoint_source_hashes,
+        current_attempt_directory=attempt_directory,
+    )
+    if pending is not None:
+        raise StateError("published preparation summary has a pending segment")
+    if [segment.segment_id for segment in checkpoint_segments] != [
+        segment.segment_id for segment in segments
+    ]:
+        raise StateError("preparation summary segments differ from the nested journal")
+    if payload.get("total_charged_steps") != checkpoint_total:
+        raise StateError("preparation summary charged-step total differs from the journal")
+    if payload.get("total_md_steps") != payload.get("total_charged_steps"):
+        raise StateError("preparation summary MD-step fields differ")
+    if payload.get("abandoned") != abandoned:
+        raise StateError("preparation summary abandoned descriptors differ from the journal")
+    for segment in segments:
+        _verify_segment_artifacts(
+            segment,
+            settings=settings,
+            expected_nep_sha256=job.input_sha256["nep_txt"],
+        )
+        key = f"segments/{segment.segment_id}/segment_summary.json"
+        if source_hashes[key] != _required_hash(
+            _segment_summary_path(segment.directory), "segment summary"
+        ):
+            raise StateError("preparation segment summary hash differs from the publication")
+
+    if status == "undetermined":
+        return None
+    if status != "prepared":
+        raise StateError("preparation summary status is invalid")
+    prepared = PreparedMeltingSlab.from_mapping(payload)
+    if prepared.total_charged_steps != checkpoint_total or prepared.abandoned != tuple(abandoned):
+        raise StateError("prepared summary journal fields differ from the nested journal")
+    expected_output_names = {
+        "solid_reference.xyz": prepared.solid_reference_path,
+        "liquid_reference.xyz": prepared.liquid_reference_path,
+        "two_phase.xyz": prepared.two_phase_path,
+    }
+    origin = summary_path.parent.resolve()
+    for key, path in expected_output_names.items():
+        _validate_attempt_origin(path, job=job, current_attempt=attempt_directory)
+        if path.parent.resolve() != origin or path.name != key:
+            raise StateError("prepared phase output path is not in the summary attempt")
+        _regular_file(path, key)
+        if source_hashes[key] != _required_hash(path, key):
+            raise StateError("prepared phase output hash differs from the publication")
+
+    by_id = {segment.segment_id: segment for segment in segments}
+    geometry = prepared.geometry
+    solid_id = geometry.get("solid_nvt_segment_id")
+    liquid_id = geometry.get("liquid_nvt_segment_id")
+    coexistence_id = geometry.get("coexistence_segment_id")
+    if any(
+        not isinstance(value, str) or value not in by_id
+        for value in (solid_id, liquid_id, coexistence_id)
+    ):
+        raise StateError("prepared summary selected segment IDs are invalid")
+    assert isinstance(solid_id, str)
+    assert isinstance(liquid_id, str)
+    assert isinstance(coexistence_id, str)
+    solid_segment = by_id[solid_id]
+    liquid_segment = by_id[liquid_id]
+    coexistence_segment = by_id[coexistence_id]
+    bulk_segment = next((segment for segment in segments if segment.phase == "bulk"), None)
+    if bulk_segment is None:
+        raise StateError("prepared summary is missing the bulk seed segment")
+    seed_reference = _read_one_structure(bulk_segment.directory / "model.xyz", "seed reference")
+    try:
+        seed_cutoff = float(geometry["seed_q6_cutoff_A"])
+        coordination = int(geometry["seed_coordination"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise StateError("prepared summary seed Q6 provenance is incomplete") from exc
+    calibrated_cutoff, threshold, overlap, solid_evidence, liquid_evidence = _calibrate_classifier(
+        solid_segment.directory / "trajectory.xyz",
+        liquid_segment.directory / "trajectory.xyz",
+        seed_reference=seed_reference,
+        seed_cutoff_A=seed_cutoff,
+        coordination=coordination,
+        temperature_K=prepared.temperature_K,
+        settings=settings,
+    )
+    if (
+        calibrated_cutoff != seed_cutoff
+        or solid_evidence.to_dict() != prepared.solid_evidence.to_dict()
+        or liquid_evidence.to_dict() != prepared.liquid_evidence.to_dict()
+        or not math.isclose(threshold, prepared.calibrated_threshold, rel_tol=0.0, abs_tol=1.0e-12)
+        or not math.isclose(overlap, prepared.classifier_overlap, rel_tol=0.0, abs_tol=1.0e-12)
+    ):
+        raise StateError("prepared classifier evidence cannot be replayed")
+    if (
+        geometry.get("calibrated_cutoff_A") != prepared.calibrated_cutoff_A
+        or geometry.get("calibrated_threshold") != prepared.calibrated_threshold
+        or geometry.get("classifier_overlap") != prepared.classifier_overlap
+    ):
+        raise StateError("prepared classifier geometry provenance differs")
+    pressure_limit = settings.max_mean_pressure_error_GPa
+    if (
+        solid_evidence.classification != "solid"
+        or liquid_evidence.classification != "liquid"
+        or not _temperature_evidence_is_acceptable(
+            solid_evidence, prepared.temperature_K, settings
+        )
+        or not _temperature_evidence_is_acceptable(
+            liquid_evidence, prepared.temperature_K, settings
+        )
+        or solid_evidence.pressure_error_GPa > pressure_limit
+        or liquid_evidence.pressure_error_GPa > pressure_limit
+        or max(
+            abs(a - b)
+            for a, b in zip(
+                solid_evidence.pressure_components_GPa,
+                liquid_evidence.pressure_components_GPa,
+            )
+        )
+        > pressure_limit
+    ):
+        raise StateError("prepared phase evidence fails the pressure or temperature policy")
+    solid_frame = _read_frames(
+        solid_segment.directory / "trajectory.xyz", "verified solid production"
+    )[-1]
+    liquid_frame = _read_frames(
+        liquid_segment.directory / "trajectory.xyz", "verified liquid production"
+    )[-1]
+    if _structure_hash(
+        _read_one_structure(prepared.solid_reference_path, "solid reference")
+    ) != _structure_hash(solid_frame):
+        raise StateError("solid reference does not match its verified NVT frame")
+    if _structure_hash(
+        _read_one_structure(prepared.liquid_reference_path, "liquid reference")
+    ) != _structure_hash(liquid_frame):
+        raise StateError("liquid reference does not match its verified NVT frame")
+    coexistence_frame = _read_frames(
+        coexistence_segment.directory / "trajectory.xyz", "coexistence trajectory"
+    )[-1]
+    if _structure_hash(
+        _read_one_structure(prepared.two_phase_path, "two-phase slab")
+    ) != _structure_hash(coexistence_frame):
+        raise StateError("two-phase output does not match its verified coexistence frame")
+    expected_slab_cutoff = _scaled_q6_cutoff(
+        seed_reference, coexistence_frame, seed_cutoff
+    )
+    if not math.isclose(
+        expected_slab_cutoff, prepared.calibrated_cutoff_A, rel_tol=0.0, abs_tol=1.0e-12
+    ):
+        raise StateError("prepared slab cutoff cannot be replayed from the verified frame")
+    slab_temperature = _read_thermo(coexistence_segment.directory / "thermo.out")[3]
+    slab_pressure_error = _read_thermo(coexistence_segment.directory / "thermo.out")[2]
+    labels = _validate_final_slab(
+        coexistence_frame,
+        seed_reference=seed_reference,
+        seed_cutoff_A=seed_cutoff,
+        coordination=coordination,
+        cutoff=prepared.calibrated_cutoff_A,
+        threshold=prepared.calibrated_threshold,
+    )
+    if (
+        not labels.any()
+        or labels.all()
+        or slab_pressure_error > pressure_limit
+        or abs(slab_temperature - prepared.temperature_K) / prepared.temperature_K
+        > settings.max_mean_temperature_error_fraction
+    ):
+        raise StateError("prepared coexistence evidence fails the policy")
+    return prepared
 
 
 def _candidate_temperatures(low: float, high: float, maximum: int) -> tuple[float, ...]:
@@ -2049,7 +2845,10 @@ __all__ = [
     "execute_preparation_segment",
     "join_slabs",
     "load_melting_preparation_settings",
+    "load_preparation_checkpoint",
+    "preparation_checkpoint_payload",
     "preparation_run_in",
     "prepare_coexistence",
     "probe_temperatures",
+    "verify_preparation_summary",
 ]
