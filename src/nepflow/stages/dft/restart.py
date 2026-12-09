@@ -83,8 +83,7 @@ class DftRollbackService:
                 ready = path.is_file() and path.stat().st_size > 0
             except OSError as exc:
                 raise StateError(
-                    "Cannot rollback DFT; selected input cannot be inspected: "
-                    f"{path}"
+                    f"Cannot rollback DFT; selected input cannot be inspected: {path}"
                 ) from exc
             if not ready:
                 missing.append(path)

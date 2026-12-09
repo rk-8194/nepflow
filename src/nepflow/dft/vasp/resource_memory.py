@@ -92,7 +92,9 @@ def _parse_int(value: Any, *, path: Path, row: int, field: str) -> int:
             raise ValueError
         result = int(value)
     except (TypeError, ValueError) as exc:
-        raise StateError(f"Malformed .vasp_memory {path} row {row}: {field} is not an integer") from exc
+        raise StateError(
+            f"Malformed .vasp_memory {path} row {row}: {field} is not an integer"
+        ) from exc
     return result
 
 
@@ -100,7 +102,9 @@ def _parse_float(value: Any, *, path: Path, row: int, field: str) -> float:
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
-        raise StateError(f"Malformed .vasp_memory {path} row {row}: {field} is not numeric") from exc
+        raise StateError(
+            f"Malformed .vasp_memory {path} row {row}: {field} is not numeric"
+        ) from exc
     if not math.isfinite(result):
         raise StateError(f"Malformed .vasp_memory {path} row {row}: {field} is not finite")
     return result
@@ -145,14 +149,18 @@ def load_vasp_memory(path: Path) -> tuple[VaspMemoryObservation, ...]:
                 if row is None or not any(str(value or "").strip() for value in row.values()):
                     continue
                 if None in row:
-                    raise StateError(f"Malformed .vasp_memory {path} row {row_number}: too many columns")
+                    raise StateError(
+                        f"Malformed .vasp_memory {path} row {row_number}: too many columns"
+                    )
                 required = ("n_atoms", "n_electrons", "nodes", "gpus", "ncore", "kpar")
                 values = {
                     field: _parse_int(row.get(field), path=path, row=row_number, field=field)
                     for field in required
                 }
                 n_kpoints = (
-                    _parse_int(row.get("n_kpoints_irr"), path=path, row=row_number, field="n_kpoints_irr")
+                    _parse_int(
+                        row.get("n_kpoints_irr"), path=path, row=row_number, field="n_kpoints_irr"
+                    )
                     if "n_kpoints_irr" in header
                     else 0
                 )
@@ -162,7 +170,9 @@ def load_vasp_memory(path: Path) -> tuple[VaspMemoryObservation, ...]:
                     else 0
                 )
                 if oom not in (0, 1):
-                    raise StateError(f"Malformed .vasp_memory {path} row {row_number}: oom must be 0 or 1")
+                    raise StateError(
+                        f"Malformed .vasp_memory {path} row {row_number}: oom must be 0 or 1"
+                    )
                 for field in ("n_atoms", "n_electrons", "nodes", "gpus", "ncore", "kpar"):
                     if values[field] < 1:
                         raise StateError(
@@ -259,7 +269,9 @@ def append_vasp_memory(path: Path, observation: VaspMemoryObservation) -> None:
 
 
 def _powers_of_two(maximum: int, *, minimum: int = 1) -> tuple[int, ...]:
-    return tuple(value for value in (2**index for index in range(0, 32)) if minimum <= value <= maximum)
+    return tuple(
+        value for value in (2**index for index in range(0, 32)) if minimum <= value <= maximum
+    )
 
 
 def _snap_nearest(value: int, candidates: Iterable[int]) -> int:
@@ -318,7 +330,9 @@ def predict_vasp_params(
 
     if isinstance(observations, int):
         if n_atoms is not None or n_electrons is None or memory_root is None or config is None:
-            raise TypeError("legacy predict_vasp_params requires atoms, electrons, root, and config")
+            raise TypeError(
+                "legacy predict_vasp_params requires atoms, electrons, root, and config"
+            )
         n_atoms_value = observations
         observations = load_vasp_memory(resolve_memory_path(memory_root))
     else:
@@ -355,7 +369,10 @@ def predict_vasp_params(
     # Legacy ``gpus`` is total GPUs.  Rank rows by the smallest represented
     # total GPU requirement, then by their measured loop time.
     gpu_tier = min(max(1, item.total_gpus) for item in nearest)
-    chosen = min((item for item in nearest if max(1, item.total_gpus) == gpu_tier), key=lambda item: item.avg_loop_time)
+    chosen = min(
+        (item for item in nearest if max(1, item.total_gpus) == gpu_tier),
+        key=lambda item: item.avg_loop_time,
+    )
     nodes = _snap_nearest(chosen.nodes, _powers_of_two(max(1, config.hpc.max_nodes)))
     per_node = _snap_nearest(
         max(1, math.ceil(chosen.total_gpus / max(1, chosen.nodes))),
@@ -411,7 +428,9 @@ def estimate_n_electrons(poscar_path: Path, project_root: Path | Mapping[str, fl
         missing = sorted(element for element in counts if element not in project_root)
         if missing:
             raise VaspError(f"No POTCAR ZVAL available for {', '.join(missing)}")
-        return int(round(sum(count * float(project_root[element]) for element, count in counts.items())))
+        return int(
+            round(sum(count * float(project_root[element]) for element, count in counts.items()))
+        )
     potcar_dir = Path(project_root) / "config" / "vasp"
     values: dict[str, float] = {}
     for path in potcar_dir.glob("POTCAR_*"):
@@ -420,7 +439,10 @@ def estimate_n_electrons(poscar_path: Path, project_root: Path | Mapping[str, fl
             values[element] = parse_zval(path)
         except (OSError, UnicodeError, VaspError):
             continue
-    counts = {element: atoms.get_chemical_symbols().count(element) for element in set(atoms.get_chemical_symbols())}
+    counts = {
+        element: atoms.get_chemical_symbols().count(element)
+        for element in set(atoms.get_chemical_symbols())
+    }
     missing = sorted(element for element in counts if element not in values)
     if missing:
         raise VaspError(f"No POTCAR ZVAL available for {', '.join(missing)} in {potcar_dir}")
@@ -453,13 +475,19 @@ def estimate_kpoints_irr(
     kspacing = float(_incar_value(text, "KSPACING") or (config.vasp.kspacing if config else 0.30))
     if kspacing <= 0:
         raise VaspError("KSPACING must be positive")
-    kgamma_value = (_incar_value(text, "KGAMMA") or (".TRUE." if config is None or config.vasp.kgamma else ".FALSE.")).upper()
+    kgamma_value = (
+        _incar_value(text, "KGAMMA")
+        or (".TRUE." if config is None or config.vasp.kgamma else ".FALSE.")
+    ).upper()
     kgamma = kgamma_value in {".TRUE.", "TRUE", "T", "1", "YES"}
     cell = np.asarray(atoms.cell.array, dtype=float)
     if abs(float(np.linalg.det(cell))) <= 1e-12:
         raise VaspError(f"Prepared POSCAR has no valid cell: {poscar_path}")
     reciprocal = np.linalg.inv(cell).T
-    mesh = tuple(max(1, int(math.ceil(2 * math.pi * np.linalg.norm(vector) / kspacing))) for vector in reciprocal)
+    mesh = tuple(
+        max(1, int(math.ceil(2 * math.pi * np.linalg.norm(vector) / kspacing)))
+        for vector in reciprocal
+    )
     try:
         import spglib
 

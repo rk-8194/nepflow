@@ -129,9 +129,7 @@ def _distance_intervals(
     min_subnormal = _FLOAT64_MIN_SUBNORMAL
     sum_operation = getattr(cp, "sum", None)
     if sum_operation is None:
-        raise GPUSupportError(
-            "exact tiled GPU support requires CuPy's float64 reduction primitive"
-        )
+        raise GPUSupportError("exact tiled GPU support requires CuPy's float64 reduction primitive")
     for block_start in range(0, dimension_count, _DISTANCE_BLOCK_WIDTH):
         block_stop = min(block_start + _DISTANCE_BLOCK_WIDTH, dimension_count)
         block_width = block_stop - block_start
@@ -140,9 +138,7 @@ def _distance_intervals(
         delta = target_block - source_block
         coordinate_scale = cp.abs(target_block) + cp.abs(source_block)
         coordinate_scale = (
-            coordinate_scale
-            + 2.0 * unit_roundoff * coordinate_scale
-            + 2.0 * min_subnormal
+            coordinate_scale + 2.0 * unit_roundoff * coordinate_scale + 2.0 * min_subnormal
         )
         block_distance_squared = sum_operation(delta * delta, axis=2, dtype=cp.float64)
         scale_sum = sum_operation(coordinate_scale, axis=2, dtype=cp.float64)
@@ -157,13 +153,9 @@ def _distance_intervals(
             if block_unit_roundoff < 1.0
             else np.inf
         )
-        scale_sum_upper = (
-            scale_sum * (1.0 + 2.0 * block_gamma) + block_width * min_subnormal
-        )
+        scale_sum_upper = scale_sum * (1.0 + 2.0 * block_gamma) + block_width * min_subnormal
         scale_squared_upper = (
-            scale_squared_sum
-            * (1.0 + 4.0 * unit_roundoff)
-            * (1.0 + 2.0 * block_gamma)
+            scale_squared_sum * (1.0 + 4.0 * unit_roundoff) * (1.0 + 2.0 * block_gamma)
             + block_width * min_subnormal
         )
         quadratic_coefficient = (
@@ -172,9 +164,7 @@ def _distance_intervals(
             + unit_roundoff * (1.0 + unit_roundoff) ** 2
         )
         linear_coefficient = min_subnormal * (
-            2.0
-            + 2.0 * unit_roundoff
-            + 2.0 * unit_roundoff * (1.0 + unit_roundoff)
+            2.0 + 2.0 * unit_roundoff + 2.0 * unit_roundoff * (1.0 + unit_roundoff)
         )
         constant_error = block_width * (
             min_subnormal + min_subnormal * min_subnormal * (1.0 + unit_roundoff)
@@ -186,9 +176,7 @@ def _distance_intervals(
         )
         block_square_error = (
             2.0 * block_square_error
-            + 4.0
-            * block_gamma
-            * (cp.abs(block_distance_squared) + cp.abs(block_square_error))
+            + 4.0 * block_gamma * (cp.abs(block_distance_squared) + cp.abs(block_square_error))
             + (4.0 * block_width + 4.0) * min_subnormal
         )
         distance_squared += block_distance_squared
@@ -198,9 +186,7 @@ def _distance_intervals(
         summation_gamma = (dimension_count * unit_roundoff) / (
             1.0 - dimension_count * unit_roundoff
         )
-        sum_upper = (
-            distance_squared + 2.0 * square_error + 2.0 * dimension_count * min_subnormal
-        )
+        sum_upper = distance_squared + 2.0 * square_error + 2.0 * dimension_count * min_subnormal
         square_error = (
             2.0 * square_error
             + 2.0 * summation_gamma * sum_upper
@@ -220,12 +206,8 @@ def _distance_intervals(
         distance_squared - square_error - interval_roundoff,
     )
     lower_distance = cp.sqrt(lower_squared)
-    upper_distance = cp.sqrt(
-        cp.maximum(0.0, distance_squared + square_error + interval_roundoff)
-    )
-    sqrt_error = (
-        3.0 * unit_roundoff * cp.maximum(1.0, upper_distance) + 3.0 * min_subnormal
-    )
+    upper_distance = cp.sqrt(cp.maximum(0.0, distance_squared + square_error + interval_roundoff))
+    sqrt_error = 3.0 * unit_roundoff * cp.maximum(1.0, upper_distance) + 3.0 * min_subnormal
     lower_distance = cp.maximum(0.0, lower_distance - sqrt_error)
     finite = finite & cp.isfinite(lower_distance) & cp.isfinite(upper_distance)
     reported_distance = cp.sqrt(distance_squared)
@@ -634,9 +616,7 @@ class ExactTiledGPUSupport:
         if host_values.dtype != np.dtype(np.float64) or not host_values.flags.c_contiguous:
             host_values = np.ascontiguousarray(host_values, dtype=np.float64)
         if host_values.shape != view.shape:
-            raise ValueError(
-                "reusable GPU tile shape changed during bounded host-to-device copy"
-            )
+            raise ValueError("reusable GPU tile shape changed during bounded host-to-device copy")
         # CuPy's explicit ``set`` path performs a bounded H2D copy into the
         # existing allocation.  The copyto fallback is for minimal test
         # doubles that expose NumPy arrays instead of CuPy ndarrays; neither
@@ -653,15 +633,11 @@ class ExactTiledGPUSupport:
             copyto(view, host_values)
         return view
 
-    def _record_memory_pool_growth(
-        self, before: tuple[int, int], after: tuple[int, int]
-    ) -> None:
+    def _record_memory_pool_growth(self, before: tuple[int, int], after: tuple[int, int]) -> None:
         before_total, _ = before
         after_total, after_used = after
         self.gpu_memory_pool_peak_bytes = max(self.gpu_memory_pool_peak_bytes, after_total)
-        self.gpu_memory_pool_used_peak_bytes = max(
-            self.gpu_memory_pool_used_peak_bytes, after_used
-        )
+        self.gpu_memory_pool_used_peak_bytes = max(self.gpu_memory_pool_used_peak_bytes, after_used)
         growth = max(0, after_total - before_total)
         if growth:
             self.gpu_allocation_bytes += growth
@@ -748,9 +724,7 @@ class ExactTiledGPUSupport:
         if target_bandwidths is None:
             target_bandwidth_values = None
         else:
-            target_bandwidth_values = np.ascontiguousarray(
-                target_bandwidths, dtype=np.float64
-            )
+            target_bandwidth_values = np.ascontiguousarray(target_bandwidths, dtype=np.float64)
             if (
                 target_bandwidth_values.ndim != 1
                 or target_bandwidth_values.size != target_indices.size
@@ -785,9 +759,7 @@ class ExactTiledGPUSupport:
             distance_squared = cp.zeros(
                 (source_indices.size, target_indices.size), dtype=cp.float64
             )
-            square_error = cp.zeros(
-                (source_indices.size, target_indices.size), dtype=cp.float64
-            )
+            square_error = cp.zeros((source_indices.size, target_indices.size), dtype=cp.float64)
             dimension_count = int(self.descriptors.shape[1])
             unit_roundoff = _FLOAT64_UNIT_ROUNDOFF
             min_subnormal = _FLOAT64_MIN_SUBNORMAL
@@ -810,14 +782,10 @@ class ExactTiledGPUSupport:
                 delta = target_block - source_block
                 coordinate_scale = cp.abs(target_block) + cp.abs(source_block)
                 coordinate_scale = (
-                    coordinate_scale
-                    + 2.0 * unit_roundoff * coordinate_scale
-                    + 2.0 * min_subnormal
+                    coordinate_scale + 2.0 * unit_roundoff * coordinate_scale + 2.0 * min_subnormal
                 )
 
-                block_distance_squared = sum_operation(
-                    delta * delta, axis=2, dtype=cp.float64
-                )
+                block_distance_squared = sum_operation(delta * delta, axis=2, dtype=cp.float64)
                 scale_sum = sum_operation(coordinate_scale, axis=2, dtype=cp.float64)
                 scale_squared_sum = sum_operation(
                     coordinate_scale * coordinate_scale,
@@ -836,13 +804,10 @@ class ExactTiledGPUSupport:
                 # error.  All reductions are non-negative, so a relative
                 # gamma bound plus a subnormal term is sufficient.
                 scale_sum_upper = (
-                    scale_sum * (1.0 + 2.0 * block_gamma)
-                    + block_width * min_subnormal
+                    scale_sum * (1.0 + 2.0 * block_gamma) + block_width * min_subnormal
                 )
                 scale_squared_upper = (
-                    scale_squared_sum
-                    * (1.0 + 4.0 * unit_roundoff)
-                    * (1.0 + 2.0 * block_gamma)
+                    scale_squared_sum * (1.0 + 4.0 * unit_roundoff) * (1.0 + 2.0 * block_gamma)
                     + block_width * min_subnormal
                 )
                 quadratic_coefficient = (
@@ -851,9 +816,7 @@ class ExactTiledGPUSupport:
                     + unit_roundoff * (1.0 + unit_roundoff) ** 2
                 )
                 linear_coefficient = min_subnormal * (
-                    2.0
-                    + 2.0 * unit_roundoff
-                    + 2.0 * unit_roundoff * (1.0 + unit_roundoff)
+                    2.0 + 2.0 * unit_roundoff + 2.0 * unit_roundoff * (1.0 + unit_roundoff)
                 )
                 constant_error = block_width * (
                     min_subnormal + min_subnormal * min_subnormal * (1.0 + unit_roundoff)
@@ -894,9 +857,7 @@ class ExactTiledGPUSupport:
                     1.0 - dimension_count * unit_roundoff
                 )
                 sum_upper = (
-                    distance_squared
-                    + 2.0 * square_error
-                    + 2.0 * dimension_count * min_subnormal
+                    distance_squared + 2.0 * square_error + 2.0 * dimension_count * min_subnormal
                 )
                 square_error = (
                     2.0 * square_error
@@ -912,9 +873,7 @@ class ExactTiledGPUSupport:
             # before taking the monotone square root so endpoint rounding
             # cannot turn a true candidate into an exclusion.
             interval_roundoff = (
-                4.0
-                * unit_roundoff
-                * (cp.abs(distance_squared) + cp.abs(square_error))
+                4.0 * unit_roundoff * (cp.abs(distance_squared) + cp.abs(square_error))
                 + 4.0 * min_subnormal
             )
             finite = finite & cp.isfinite(interval_roundoff)
@@ -932,10 +891,7 @@ class ExactTiledGPUSupport:
             # Cover the rounded lower-root evaluation and the independent
             # canonical CPU square-root evaluation, using the upper interval
             # endpoint for the absolute scale.
-            sqrt_error = (
-                3.0 * unit_roundoff * cp.maximum(1.0, upper_distance)
-                + 3.0 * min_subnormal
-            )
+            sqrt_error = 3.0 * unit_roundoff * cp.maximum(1.0, upper_distance) + 3.0 * min_subnormal
             lower_distance = cp.maximum(0.0, lower_distance - sqrt_error)
             finite = finite & cp.isfinite(lower_distance) & cp.isfinite(upper_distance)
             effective_radii = (
@@ -963,8 +919,7 @@ class ExactTiledGPUSupport:
                 )
                 cuda_active_seconds = max(
                     0.0,
-                    time.perf_counter() - screening_started
-                    - screening_synchronization_seconds,
+                    time.perf_counter() - screening_started - screening_synchronization_seconds,
                 )
         screening_seconds = max(0.0, time.perf_counter() - screening_started)
         self.gpu_screening_seconds += screening_seconds
@@ -972,9 +927,7 @@ class ExactTiledGPUSupport:
         self.gpu_distance_reduction_seconds += screening_seconds
         self.gpu_launch_allocation_seconds += max(
             0.0,
-            screening_seconds
-            - float(cuda_active_seconds)
-            - screening_synchronization_seconds,
+            screening_seconds - float(cuda_active_seconds) - screening_synchronization_seconds,
         )
         self.gpu_distance_block_count += distance_block_count
         # This is a stable, backend-independent launch-equivalent diagnostic:
@@ -994,9 +947,7 @@ class ExactTiledGPUSupport:
                 else candidate_device
             )
             self._synchronize_current_stream()
-        self.gpu_candidate_compaction_seconds += max(
-            0.0, time.perf_counter() - compaction_started
-        )
+        self.gpu_candidate_compaction_seconds += max(0.0, time.perf_counter() - compaction_started)
         transfer_started = time.perf_counter()
         with cp.cuda.Device(self.device):
             candidate_host = np.asarray(cp.asnumpy(candidate_payload), dtype=np.int64)
@@ -1062,11 +1013,7 @@ class ExactTiledGPUSupport:
             raise ValueError("source_indices and radii must have aligned source dimensions")
         if requested_radii.ndim == 2 and requested_radii.shape[0] == 0:
             raise ValueError("support_many requires at least one radius candidate")
-        scales = (
-            requested_radii
-            if requested_radii.ndim == 1
-            else np.max(requested_radii, axis=0)
-        )
+        scales = requested_radii if requested_radii.ndim == 1 else np.max(requested_radii, axis=0)
         if sources.size == 0:
             raise ValueError("support_many requires at least one source")
         if np.any(sources < 0) or np.any(sources >= self.descriptors.shape[0]):
@@ -1367,9 +1314,7 @@ class ExactTiledGPUSupport:
                 "support_provider_new_distance_evaluations": self.fp64_evaluations,
                 "gpu_launch_count": self.gpu_launch_count,
                 "gpu_distance_block_count": self.gpu_distance_block_count,
-                "gpu_kernel_launch_equivalent_count": (
-                    self.gpu_kernel_launch_equivalent_count
-                ),
+                "gpu_kernel_launch_equivalent_count": (self.gpu_kernel_launch_equivalent_count),
                 "gpu_distance_block_width": self._distance_block_width(),
                 "gpu_distance_comparisons_per_second": (
                     self.fp64_evaluations / self.gpu_distance_reduction_seconds
@@ -1514,9 +1459,7 @@ class ExactTiledGPUSupport:
             "gpu_full_tile_d2h_bytes": self.full_tile_d2h_bytes,
             "gpu_compact_candidate_d2h_bytes": self.compact_candidate_d2h_bytes,
             "gpu_full_tile_d2h_transfer_count": self.full_tile_d2h_transfer_count,
-            "gpu_compact_candidate_d2h_transfer_count": (
-                self.compact_candidate_d2h_transfer_count
-            ),
+            "gpu_compact_candidate_d2h_transfer_count": (self.compact_candidate_d2h_transfer_count),
             "gpu_h2d_seconds": self.h2d_seconds,
             "gpu_d2h_seconds": self.d2h_seconds,
             "gpu_full_tile_d2h_seconds": self.full_tile_d2h_seconds,
@@ -1634,18 +1577,13 @@ class ExactTiledGPUSupport:
                     for item in metrics
                 ),
             )
-        self.h2d_seconds = sum(
-            float(item.get("gpu_h2d_seconds", 0.0) or 0.0) for item in metrics
-        )
-        self.d2h_seconds = sum(
-            float(item.get("gpu_d2h_seconds", 0.0) or 0.0) for item in metrics
-        )
+        self.h2d_seconds = sum(float(item.get("gpu_h2d_seconds", 0.0) or 0.0) for item in metrics)
+        self.d2h_seconds = sum(float(item.get("gpu_d2h_seconds", 0.0) or 0.0) for item in metrics)
         self.full_tile_d2h_seconds = sum(
             float(item.get("gpu_full_tile_d2h_seconds", 0.0) or 0.0) for item in metrics
         )
         self.compact_candidate_d2h_seconds = sum(
-            float(item.get("gpu_compact_candidate_d2h_seconds", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_compact_candidate_d2h_seconds", 0.0) or 0.0) for item in metrics
         )
         self.device_workspace_peak_bytes = max(
             int(item.get("gpu_device_workspace_peak_bytes", 0) or 0) for item in metrics
@@ -1658,27 +1596,22 @@ class ExactTiledGPUSupport:
             float(item.get("gpu_screening_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_active_kernel_seconds = sum(
-            float(item.get("gpu_active_kernel_seconds_sum", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_active_kernel_seconds_sum", 0.0) or 0.0) for item in metrics
         )
         self.gpu_distance_reduction_seconds = sum(
-            float(item.get("gpu_distance_reduction_seconds", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_distance_reduction_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_launch_allocation_seconds = sum(
-            float(item.get("gpu_launch_allocation_seconds", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_launch_allocation_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_tile_wall_seconds = sum(
             float(item.get("gpu_tile_wall_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_candidate_compaction_seconds = sum(
-            float(item.get("gpu_candidate_compaction_seconds", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_candidate_compaction_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_synchronization_seconds = sum(
-            float(item.get("gpu_synchronization_seconds", 0.0) or 0.0)
-            for item in metrics
+            float(item.get("gpu_synchronization_seconds", 0.0) or 0.0) for item in metrics
         )
         self.gpu_memory_pool_peak_bytes = max(
             int(item.get("gpu_memory_pool_peak_bytes", 0) or 0) for item in metrics

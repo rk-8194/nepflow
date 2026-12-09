@@ -158,9 +158,7 @@ class VersionedCheckpointStore:
             for path in self.root.iterdir():
                 if path.is_dir() and ".generation-" in path.name:
                     total += sum(
-                        int(child.stat().st_size)
-                        for child in path.rglob("*")
-                        if child.is_file()
+                        int(child.stat().st_size) for child in path.rglob("*") if child.is_file()
                     )
                 elif (
                     path.is_file()
@@ -169,9 +167,7 @@ class VersionedCheckpointStore:
                 ):
                     total += int(path.stat().st_size)
         except OSError as exc:
-            raise CheckpointValidationError(
-                "unable to inspect checkpoint volume"
-            ) from exc
+            raise CheckpointValidationError("unable to inspect checkpoint volume") from exc
         if self.retention_generations is not None:
             self._retained_bytes_cache = total
         return total
@@ -203,9 +199,7 @@ class VersionedCheckpointStore:
             return []
         checkpoint_name = _safe_name(name)
         if self.retention_name is not None and checkpoint_name != self.retention_name:
-            raise ValueError(
-                f"rolling retention is scoped to checkpoint {self.retention_name!r}"
-            )
+            raise ValueError(f"rolling retention is scoped to checkpoint {self.retention_name!r}")
         cached = self._retention_index.get(checkpoint_name)
         if cached is not None:
             return list(cached)
@@ -240,9 +234,7 @@ class VersionedCheckpointStore:
             return
         checkpoint_name = _safe_name(name)
         if self.retention_name is not None and checkpoint_name != self.retention_name:
-            raise ValueError(
-                f"rolling retention is scoped to checkpoint {self.retention_name!r}"
-            )
+            raise ValueError(f"rolling retention is scoped to checkpoint {self.retention_name!r}")
         path = self._retention_path(checkpoint_name)
         temporary = self.root / f".{checkpoint_name}.retention-{uuid.uuid4().hex}.tmp"
         payload = {
@@ -298,9 +290,7 @@ class VersionedCheckpointStore:
         if path.is_file():
             return int(path.stat().st_size)
         if path.is_dir():
-            return sum(
-                int(child.stat().st_size) for child in path.rglob("*") if child.is_file()
-            )
+            return sum(int(child.stat().st_size) for child in path.rglob("*") if child.is_file())
         return 0
 
     def _remove_generation_if_unreferenced(
@@ -385,9 +375,7 @@ class VersionedCheckpointStore:
     ) -> str:
         checkpoint_name = _safe_name(name)
         if self.retention_name is not None and checkpoint_name != self.retention_name:
-            raise ValueError(
-                f"rolling retention is scoped to checkpoint {self.retention_name!r}"
-            )
+            raise ValueError(f"rolling retention is scoped to checkpoint {self.retention_name!r}")
         generation = f"{checkpoint_name}.generation-{uuid.uuid4().hex}"
         temporary = self.root / f".{generation}.tmp"
         write_started = time.perf_counter()
@@ -655,9 +643,10 @@ class VersionedCheckpointStore:
         """Return whether a pointer or unpublished retained generation exists."""
 
         checkpoint_name = _safe_name(name)
-        if self._pointer(checkpoint_name).is_file() or self._retention_path(
-            checkpoint_name
-        ).is_file():
+        if (
+            self._pointer(checkpoint_name).is_file()
+            or self._retention_path(checkpoint_name).is_file()
+        ):
             return True
         return any(
             path.is_dir() and path.name.startswith(f"{checkpoint_name}.generation-")
@@ -808,9 +797,7 @@ class IncrementalCheckpointStore:
                     total += int(path.stat().st_size)
                 elif ".incremental.chunk-" in path.name and path.is_dir():
                     total += sum(
-                        int(child.stat().st_size)
-                        for child in path.rglob("*")
-                        if child.is_file()
+                        int(child.stat().st_size) for child in path.rglob("*") if child.is_file()
                     )
                 elif path.is_file() and path.name.endswith(".incremental.pointer.json"):
                     total += int(path.stat().st_size)
@@ -1002,9 +989,7 @@ class IncrementalCheckpointStore:
                         "incremental checkpoint location_count does not match"
                     )
             elif (
-                current_identity != identity
-                or current_k != saved_k
-                or current_count != saved_count
+                current_identity != identity or current_k != saved_k or current_count != saved_count
             ):
                 raise CheckpointValidationError("incremental checkpoint manifest chain disagrees")
             reverse_chunks.append(chunk)
@@ -1108,11 +1093,7 @@ class IncrementalCheckpointStore:
         distances = np.asarray(neighbour_distances)
         if start < 0 or k_max < 1 or location_count < 1:
             raise ValueError("incremental checkpoint range parameters are invalid")
-        if (
-            indices.dtype != np.dtype(np.int64)
-            or indices.ndim != 2
-            or indices.shape[1] != k_max
-        ):
+        if indices.dtype != np.dtype(np.int64) or indices.ndim != 2 or indices.shape[1] != k_max:
             raise ValueError("incremental checkpoint indices must be int64 with shape (L, k_max)")
         if (
             distances.dtype != np.dtype(np.float64)
@@ -1163,8 +1144,7 @@ class IncrementalCheckpointStore:
 
         self._admit(indices.nbytes + distances.nbytes + 32768)
         chunk_name = (
-            f"{checkpoint_name}.incremental.chunk-{start:012d}-{stop:012d}-"
-            f"{uuid.uuid4().hex}"
+            f"{checkpoint_name}.incremental.chunk-{start:012d}-{stop:012d}-{uuid.uuid4().hex}"
         )
         temporary = self.root / f".{chunk_name}.tmp"
         final = self.root / chunk_name
@@ -1446,9 +1426,7 @@ class IncrementalCheckpointStore:
                 while current_name is not None and current_name not in visited:
                     visited.add(current_name)
                     manifests.add(current_name)
-                    manifest = json.loads(
-                        (self.root / current_name).read_text(encoding="utf-8")
-                    )
+                    manifest = json.loads((self.root / current_name).read_text(encoding="utf-8"))
                     chunk = manifest.get("chunk", {})
                     for entry in chunk.get("arrays", {}).values():
                         filename = entry.get("name") if isinstance(entry, dict) else None
@@ -1461,9 +1439,7 @@ class IncrementalCheckpointStore:
                         )
                     current_name = previous
                 if current_name is not None and current_name in visited:
-                    raise CheckpointValidationError(
-                        "incremental checkpoint manifest chain loops"
-                    )
+                    raise CheckpointValidationError("incremental checkpoint manifest chain loops")
             except (OSError, TypeError, ValueError, AttributeError) as exc:
                 raise CheckpointValidationError(
                     "unable to inspect a referenced incremental checkpoint generation"
@@ -1550,9 +1526,7 @@ class CandidateAggregationCheckpoint:
         self._bytes_on_disk = self._path_bytes(self.root)
         try:
             self._manifest_bytes = (
-                int(self.manifest_path.stat().st_size)
-                if self.manifest_path.is_file()
-                else 0
+                int(self.manifest_path.stat().st_size) if self.manifest_path.is_file() else 0
             )
         except OSError as exc:
             raise CheckpointValidationError(
@@ -1679,15 +1653,15 @@ class CandidateAggregationCheckpoint:
             byte_count = int(temporary.stat().st_size)
             _atomic_replace(temporary, self.manifest_path)
             _fsync_directory(self.root)
-            self._metrics["manifest_bytes_written"] = int(
-                self._metrics["manifest_bytes_written"]
-            ) + byte_count
+            self._metrics["manifest_bytes_written"] = (
+                int(self._metrics["manifest_bytes_written"]) + byte_count
+            )
             self._metrics["manifest_commits"] = int(self._metrics["manifest_commits"]) + 1
             return byte_count
         finally:
-            self._metrics["manifest_seconds"] = float(
-                self._metrics["manifest_seconds"]
-            ) + max(0.0, time.perf_counter() - started)
+            self._metrics["manifest_seconds"] = float(self._metrics["manifest_seconds"]) + max(
+                0.0, time.perf_counter() - started
+            )
             temporary.unlink(missing_ok=True)
 
     def write_row(
@@ -1761,9 +1735,9 @@ class CandidateAggregationCheckpoint:
                 0,
                 self.bytes_on_disk - previous_bytes + final_bytes,
             )
-            self._metrics["row_bytes_written"] = int(
-                self._metrics["row_bytes_written"]
-            ) + final_bytes
+            self._metrics["row_bytes_written"] = (
+                int(self._metrics["row_bytes_written"]) + final_bytes
+            )
             self._pending_rows[key] = row_manifest
             if commit:
                 self.commit()

@@ -223,9 +223,7 @@ def _calculation_generation(state_store: StateStore, calculation_id: str) -> int
     metadata = {} if calculation is None else calculation.get("metadata", {})
     try:
         return (
-            int(metadata.get("dft_execution_generation", 0))
-            if isinstance(metadata, Mapping)
-            else 0
+            int(metadata.get("dft_execution_generation", 0)) if isinstance(metadata, Mapping) else 0
         )
     except (TypeError, ValueError):
         return 0
@@ -334,28 +332,18 @@ class VaspPreparationOrchestrator:
                 )
                 attempts = _scientific_attempts(state_store, calculation.calculation_id)
                 latest_attempt = attempts[-1] if attempts else None
-                persisted_calculation = state_store.get_dft_calculation(
-                    calculation.calculation_id
-                )
+                persisted_calculation = state_store.get_dft_calculation(calculation.calculation_id)
                 persisted_status = (
-                    None
-                    if latest_attempt is None
-                    else str(latest_attempt.get("status"))
+                    None if latest_attempt is None else str(latest_attempt.get("status"))
                 )
                 if persisted_status is None and persisted_calculation is not None:
                     raw_status = persisted_calculation.get("status")
                     persisted_status = str(raw_status) if raw_status else None
-                persisted_status = (
-                    "pending"
-                    if persisted_status == "prepared"
-                    else persisted_status
-                )
+                persisted_status = "pending" if persisted_status == "prepared" else persisted_status
                 current_status = {
                     "status": persisted_status or "pending",
                     "retry_level": (
-                        _attempt_retry_level(latest_attempt)
-                        if latest_attempt is not None
-                        else 0
+                        _attempt_retry_level(latest_attempt) if latest_attempt is not None else 0
                     ),
                 }
                 active_status = current_status["status"] in {"submitted", "running"}
@@ -427,10 +415,7 @@ class VaspPreparationOrchestrator:
                     canonical_path=spec.working_directory / "OUTCAR",
                     project_dir=project_dir,
                 )
-                if (
-                    current_status["status"] in {"completed", "reused"}
-                    and resolved is None
-                ):
+                if current_status["status"] in {"completed", "reused"} and resolved is None:
                     raise StateError(
                         "Persisted completed DFT calculation has no verified output: "
                         f"{calculation.calculation_id}"
@@ -582,9 +567,7 @@ class VaspPreparationOrchestrator:
                         "selected_index": item.spec.selected_index,
                     },
                 )
-                persisted_calculation = state_store.get_dft_calculation(
-                    calculation.calculation_id
-                )
+                persisted_calculation = state_store.get_dft_calculation(calculation.calculation_id)
                 persisted_metadata = (
                     dict(persisted_calculation.get("metadata", {}))
                     if isinstance(persisted_calculation, Mapping)
@@ -594,11 +577,7 @@ class VaspPreparationOrchestrator:
                 generation = _calculation_generation(state_store, calculation.calculation_id)
                 state_store.upsert_dft_calculation(
                     calculation,
-                    status=(
-                        "completed"
-                        if item.reused_output is not None
-                        else item.status
-                    ),
+                    status=("completed" if item.reused_output is not None else item.status),
                     selected=True,
                     reused_from_calculation_id=(
                         calculation.calculation_id if item.reused else None

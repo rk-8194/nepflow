@@ -454,9 +454,7 @@ class ExactKNNPrefixSupport:
                 sorted_locations = np.sort(neighbour_locations, axis=1)
                 if np.any(np.diff(sorted_locations, axis=1) == 0):
                     raise ValueError("kNN prefix contains duplicate neighbour locations")
-            if np.any(
-                representatives[neighbour_locations] != neighbour_rows
-            ):
+            if np.any(representatives[neighbour_locations] != neighbour_rows):
                 raise ValueError("kNN prefix neighbour rows are not location representatives")
             distances = neighbours.neighbour_distances[start:stop]
             if np.any(np.diff(distances, axis=1) < 0.0):
@@ -554,9 +552,7 @@ class ExactKNNPrefixSupport:
             raise ValueError("radii must be finite and strictly positive")
         if not self.eligible(source_rows, requested):
             raise ValueError("exact kNN prefix support requires radii equal to canonical kNN radii")
-        source_radii = (
-            requested if requested.ndim == 1 else requested[0]
-        )
+        source_radii = requested if requested.ndim == 1 else requested[0]
         neighbour_locations = self.neighbours.row_to_location[
             self.neighbours.neighbour_indices[source_rows]
         ]
@@ -580,9 +576,7 @@ class ExactKNNPrefixSupport:
         # Admit the returned CSR arrays plus the per-source concatenation and
         # stable-sort temporaries that coexist with them during expansion.
         workspace_bytes = int(
-            (source_rows.size + 1) * np.dtype(np.int64).itemsize
-            + total_support * 40
-            + 4096
+            (source_rows.size + 1) * np.dtype(np.int64).itemsize + total_support * 40 + 4096
         )
         if workspace_bytes > self.max_workspace_bytes:
             details = (
@@ -702,9 +696,7 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
         if effective_radii is None:
             effective = raw_radii.copy()
             if declared_floor is not None:
-                raise ValueError(
-                    "declared_floor requires the complete effective_radii vector"
-                )
+                raise ValueError("declared_floor requires the complete effective_radii vector")
             declared_floor_value: float | None = None
         else:
             effective = np.asarray(effective_radii)
@@ -735,17 +727,13 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
         self.floor_augmented_support_pairs = 0
         self.floor_distance_evaluations = 0
         self.floor_index: IndexedCPUNeighbourIndex | None = None
-        self.floor_extra_indptr = np.zeros(
-            neighbours.unique_locations.shape[0] + 1, dtype=np.int64
-        )
+        self.floor_extra_indptr = np.zeros(neighbours.unique_locations.shape[0] + 1, dtype=np.int64)
         self.floor_extra_locations = np.empty(0, dtype=np.int64)
         self.floor_extra_distances = np.empty(0, dtype=np.float64)
         location_count = int(neighbours.unique_locations.shape[0])
         representative_rows = np.asarray(neighbours.location_representatives, dtype=np.int64)
         representative_locations = neighbours.row_to_location[representative_rows]
-        if not np.array_equal(
-            representative_locations, np.arange(location_count, dtype=np.int64)
-        ):
+        if not np.array_equal(representative_locations, np.arange(location_count, dtype=np.int64)):
             raise ValueError("kNN prefix representatives are not in canonical location order")
 
         # Duplicate atomic rows must share the exact same canonical prefix and
@@ -759,35 +747,26 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
             if not np.all(
                 neighbours.neighbour_indices[rows] == neighbours.neighbour_indices[rows[0]]
             ) or not np.all(
-                neighbours.neighbour_distances[rows]
-                == neighbours.neighbour_distances[rows[0]]
+                neighbours.neighbour_distances[rows] == neighbours.neighbour_distances[rows[0]]
             ):
                 raise ValueError("duplicate rows at one location have different kNN prefixes")
 
         neighbour_locations = np.asarray(
-            neighbours.row_to_location[
-                neighbours.neighbour_indices[representative_rows]
-            ],
+            neighbours.row_to_location[neighbours.neighbour_indices[representative_rows]],
             dtype=np.int64,
         )
         neighbour_distances = np.asarray(
             neighbours.neighbour_distances[representative_rows],
             dtype=np.float64,
         )
-        if np.any(
-            neighbour_locations == np.arange(location_count, dtype=np.int64)[:, None]
-        ):
+        if np.any(neighbour_locations == np.arange(location_count, dtype=np.int64)[:, None]):
             raise ValueError("kNN prefix contains a source-location self edge")
         if np.any(np.diff(neighbour_distances, axis=1) < 0.0):
             raise ValueError("kNN prefix distances are not canonically ordered")
 
         edge_count = int(location_count * neighbours.k)
         reverse_bytes = int(
-            edge_count
-            * (
-                2 * np.dtype(np.int64).itemsize
-                + 2 * np.dtype(np.float64).itemsize
-            )
+            edge_count * (2 * np.dtype(np.int64).itemsize + 2 * np.dtype(np.float64).itemsize)
             + (location_count + 1) * np.dtype(np.int64).itemsize
             + 4096
         )
@@ -798,9 +777,7 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
                 f"requested_bytes={reverse_and_grouping_bytes}, max_support_workspace_bytes="
                 f"{self.max_workspace_bytes}, locations={location_count}, k={neighbours.k}"
             )
-        source_locations = np.repeat(
-            np.arange(location_count, dtype=np.int64), neighbours.k
-        )
+        source_locations = np.repeat(np.arange(location_count, dtype=np.int64), neighbours.k)
         target_locations = neighbour_locations.reshape(-1)
         distances = neighbour_distances.reshape(-1)
         strict = distances < neighbours.radii[representative_rows][source_locations]
@@ -850,20 +827,20 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
         neighbours = self.neighbours
         location_count = int(neighbours.unique_locations.shape[0])
         representative_rows = np.asarray(neighbours.location_representatives, dtype=np.int64)
-        subfloor_locations = np.flatnonzero(
-            raw_radii[representative_rows] < declared_floor
-        ).astype(np.int64, copy=False)
+        subfloor_locations = np.flatnonzero(raw_radii[representative_rows] < declared_floor).astype(
+            np.int64, copy=False
+        )
         self.subfloor_location_count = int(subfloor_locations.size)
         if subfloor_locations.size < 2:
             # A one-location subset has no cross-location pair to add.
             return
 
         subset_descriptor_bytes = int(
-            subfloor_locations.size * neighbours.unique_locations.shape[1] * np.dtype(np.float64).itemsize
+            subfloor_locations.size
+            * neighbours.unique_locations.shape[1]
+            * np.dtype(np.float64).itemsize
         )
-        subset_workspace = int(
-            subset_descriptor_bytes + 32 * subfloor_locations.size + 8192
-        )
+        subset_workspace = int(subset_descriptor_bytes + 32 * subfloor_locations.size + 8192)
         if subset_workspace > self.max_workspace_bytes:
             raise RadiusQueryCapacityError(
                 "floor-augmentation subset index exceeds its bounded support workspace: "
@@ -902,15 +879,13 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
         for global_source in subfloor_locations:
             representative = int(neighbours.location_representatives[int(global_source)])
             outgoing_distances = neighbours.neighbour_distances[representative]
-            outgoing = neighbours.row_to_location[
-                neighbours.neighbour_indices[representative]
-            ][outgoing_distances < raw_radii[representative]]
+            outgoing = neighbours.row_to_location[neighbours.neighbour_indices[representative]][
+                outgoing_distances < raw_radii[representative]
+            ]
             incoming_start = int(self.reverse_indptr[int(global_source)])
             incoming_stop = int(self.reverse_indptr[int(global_source) + 1])
             incoming = self.reverse_source_locations[incoming_start:incoming_stop]
-            original_by_source[int(global_source)] = np.unique(
-                np.concatenate((outgoing, incoming))
-            )
+            original_by_source[int(global_source)] = np.unique(np.concatenate((outgoing, incoming)))
 
         extra_by_source: dict[int, np.ndarray] = {}
         distance_by_source: dict[int, np.ndarray] = {}
@@ -939,10 +914,7 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
 
         extra_total = sum(int(values.size) for values in extra_by_source.values())
         extra_workspace = int(
-            8 * (location_count + 1)
-            + 16 * extra_total
-            + 16 * subfloor_locations.size
-            + 4096
+            8 * (location_count + 1) + 16 * extra_total + 16 * subfloor_locations.size + 4096
         )
         if extra_workspace > self.max_workspace_bytes:
             raise RadiusQueryCapacityError(
@@ -953,9 +925,9 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
             )
         extra_indptr = np.zeros(location_count + 1, dtype=np.int64)
         for source in range(location_count):
-            extra_indptr[source + 1] = extra_indptr[source] + extra_by_source.get(
-                source, empty_locations
-            ).size
+            extra_indptr[source + 1] = (
+                extra_indptr[source] + extra_by_source.get(source, empty_locations).size
+            )
         extra_count = int(extra_indptr[-1])
         extra_locations = np.empty(extra_count, dtype=np.int64)
         extra_distances = np.empty(extra_count, dtype=np.float64)
@@ -993,9 +965,7 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
         if radii.ndim == 1:
             source_matches = np.array_equal(radii, expected)
         else:
-            source_matches = bool(
-                np.all(np.asarray(radii, dtype=np.float64) == expected[None, :])
-            )
+            source_matches = bool(np.all(np.asarray(radii, dtype=np.float64) == expected[None, :]))
         if target_bandwidths is None:
             return source_matches
         targets = np.asarray(target_bandwidths, dtype=np.float64)
@@ -1184,16 +1154,12 @@ class ExactSymmetricKNNUnionSupport(ExactKNNPrefixSupport):
                 "reverse_index_memory_bytes": int(self.reverse_index_bytes),
                 "reused_knn_locations": int(self.reused_knn_locations),
                 "new_distance_evaluations": int(self.new_distance_evaluations),
-                "support_provider_new_distance_evaluations": int(
-                    self.new_distance_evaluations
-                ),
+                "support_provider_new_distance_evaluations": int(self.new_distance_evaluations),
                 "floor_declared": self.declared_floor,
                 "floor_subfloor_row_count": int(self.subfloor_row_count),
                 "floor_subfloor_location_count": int(self.subfloor_location_count),
                 "floor_augmented_support_pairs": int(self.floor_augmented_support_pairs),
-                "floor_new_canonical_distance_evaluations": int(
-                    self.floor_distance_evaluations
-                ),
+                "floor_new_canonical_distance_evaluations": int(self.floor_distance_evaluations),
                 "floor_subset_index_build_seconds": float(
                     floor_index_metrics.get("tree_build_seconds", 0.0) or 0.0
                 ),
@@ -1256,9 +1222,7 @@ class ExactTiledCPUSupport:
             limits.append(_validate_memory_limit(max_radius_query_bytes, "max_radius_query_bytes"))
         if max_calibration_work_bytes is not None:
             limits.append(
-                _validate_memory_limit(
-                    max_calibration_work_bytes, "max_calibration_work_bytes"
-                )
+                _validate_memory_limit(max_calibration_work_bytes, "max_calibration_work_bytes")
             )
         self.max_workspace_bytes = min(limits)
         dimension = int(self.descriptors.shape[1])
@@ -1276,9 +1240,7 @@ class ExactTiledCPUSupport:
             )
             if self.capacity_context:
                 details += f", {self.capacity_context}"
-            raise RadiusQueryCapacityError(
-                details
-            )
+            raise RadiusQueryCapacityError(details)
         self.distance_evaluations = 0
         self.new_distance_evaluations = 0
         self.support_query_count = 0
@@ -1294,9 +1256,7 @@ class ExactTiledCPUSupport:
     def _distance_tile(self, source: np.ndarray, targets: np.ndarray) -> np.ndarray:
         with np.errstate(over="raise", invalid="raise"):
             try:
-                distances = np.sqrt(
-                    np.sum((targets - source) ** 2, axis=1, dtype=np.float64)
-                )
+                distances = np.sqrt(np.sum((targets - source) ** 2, axis=1, dtype=np.float64))
             except FloatingPointError as exc:
                 raise ValueError(
                     "symmetric CPU support distance overflowed or became invalid"
@@ -1362,9 +1322,7 @@ class ExactTiledCPUSupport:
                 for start in range(0, row_count, self.target_tile_size):
                     stop = min(start + self.target_tile_size, row_count)
                     target_indices = np.arange(start, stop, dtype=np.int64)
-                    distances = self._distance_tile(
-                        source_values, self.descriptors[start:stop]
-                    )
+                    distances = self._distance_tile(source_values, self.descriptors[start:stop])
                     self.distance_evaluations += int(target_indices.size)
                     self.new_distance_evaluations += int(target_indices.size)
                     self.tile_count += 1
@@ -1410,9 +1368,7 @@ class ExactTiledCPUSupport:
                 for start in range(0, row_count, self.target_tile_size):
                     stop = min(start + self.target_tile_size, row_count)
                     target_indices = np.arange(start, stop, dtype=np.int64)
-                    distances = self._distance_tile(
-                        source_values, self.descriptors[start:stop]
-                    )
+                    distances = self._distance_tile(source_values, self.descriptors[start:stop])
                     self.distance_evaluations += int(target_indices.size)
                     self.new_distance_evaluations += int(target_indices.size)
                     self.tile_count += 1
@@ -1838,9 +1794,7 @@ class IndexedCPUNeighbourIndex:
             metrics.setdefault(f"{phase}_seconds", 0.0)
             metrics.setdefault(f"{phase}_count", 0)
             metrics.setdefault(f"{phase}_bytes", 0)
-        metrics["radius_preflight_count"] = int(
-            metrics.get("radius_preflight_count_count", 0)
-        )
+        metrics["radius_preflight_count"] = int(metrics.get("radius_preflight_count_count", 0))
         metrics.setdefault("radius_preflight_calls", metrics["radius_preflight_count"])
         return metrics
 

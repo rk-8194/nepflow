@@ -211,9 +211,7 @@ def _resolve_with_store(
     ) or model_manifest.get("dataset_path")
     if not isinstance(dataset_path_value, str) or not dataset_path_value.strip():
         raise StateError("Authoritative model run has no dataset path")
-    canonical_dataset_path = (
-        project_dir / "nep" / "datasets" / identity.dataset_id
-    ).resolve()
+    canonical_dataset_path = (project_dir / "nep" / "datasets" / identity.dataset_id).resolve()
     dataset_path = _resolve_known_project_artifact_path(
         dataset_path_value,
         project_dir,

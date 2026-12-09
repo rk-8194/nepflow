@@ -299,9 +299,7 @@ class SlurmScheduler:
 
         if error.returncode != 1:
             return False
-        text = " ".join(
-            part for part in (error.stderr, error.stdout, str(error)) if part
-        ).lower()
+        text = " ".join(part for part in (error.stderr, error.stdout, str(error)) if part).lower()
         return (
             "slurm_load_jobs error: invalid job id specified" in text
             or "invalid job id specified" in text

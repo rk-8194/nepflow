@@ -384,9 +384,7 @@ def _knn_radius_operational_diagnostics(
     representative_rows = np.asarray(neighbours.location_representatives, dtype=np.int64)
     distinct_raw = raw[representative_rows]
     floor = float(
-        pool.reference_measure_config.get(
-            "tolerance", DEFAULT_REFERENCE_MEASURE_TOLERANCE
-        )
+        pool.reference_measure_config.get("tolerance", DEFAULT_REFERENCE_MEASURE_TOLERANCE)
     )
 
     def radius_stats(values: np.ndarray) -> dict[str, Any]:
@@ -411,8 +409,7 @@ def _knn_radius_operational_diagnostics(
             "equal_floor_count": equal,
             "equal_floor_fraction": equal / values.size,
             "at_or_above_floor_count": int(np.count_nonzero(values >= floor)),
-            "at_or_above_floor_fraction": int(np.count_nonzero(values >= floor))
-            / values.size,
+            "at_or_above_floor_fraction": int(np.count_nonzero(values >= floor)) / values.size,
         }
 
     return {
@@ -429,8 +426,7 @@ def _knn_radius_operational_diagnostics(
         "raw_row_floor_counts": floor_counts(raw),
         "raw_distinct_location_floor_counts": floor_counts(distinct_raw),
         "effective_bandwidth_changed_count": int(np.count_nonzero(raw != effective)),
-        "effective_bandwidth_changed_fraction": int(np.count_nonzero(raw != effective))
-        / raw.size,
+        "effective_bandwidth_changed_fraction": int(np.count_nonzero(raw != effective)) / raw.size,
         "whitening_scheme": "final_weighted_deterministic_whitening",
         "whitening_fingerprint": pool.transform_fingerprint,
         "representation_fingerprint": pool.representation_fingerprint,
@@ -566,9 +562,7 @@ class _KernelSupportProvider:
         self._max_calibration_work_bytes = max_calibration_work_bytes
         self.support_batch_size = self.chunk_size
         self.knn_prefix_support: ExactKNNPrefixSupport | None = None
-        self.knn_support_eligibility_reason = (
-            "no kNN result supplied; generic support is required"
-        )
+        self.knn_support_eligibility_reason = "no kNN result supplied; generic support is required"
         if knn_support is not None:
             if (
                 expected_knn_representation_fingerprint is not None
@@ -583,9 +577,7 @@ class _KernelSupportProvider:
                 expected_knn_backend_fingerprint
                 and knn_support.backend_fingerprint != expected_knn_backend_fingerprint
             ):
-                raise ValueError(
-                    "kNN support backend fingerprint does not match the active index"
-                )
+                raise ValueError("kNN support backend fingerprint does not match the active index")
             prefix_type = (
                 ExactSymmetricKNNUnionSupport
                 if self.kernel_bandwidth_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
@@ -838,7 +830,9 @@ class _KernelSupportProvider:
                 knn_eligible = self.knn_prefix_support.eligible(
                     sources,
                     requested_radii,
-                    target_values if requested_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX else None,
+                    target_values
+                    if requested_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
+                    else None,
                 )
             else:
                 knn_eligible = self.knn_prefix_support.eligible(sources, requested_radii)
@@ -882,11 +876,7 @@ class _KernelSupportProvider:
                     self.knn_support_eligibility_reason,
                 )
                 self._knn_ineligibility_logged = True
-        scales = (
-            requested_radii
-            if requested_radii.ndim == 1
-            else np.max(requested_radii, axis=0)
-        )
+        scales = requested_radii if requested_radii.ndim == 1 else np.max(requested_radii, axis=0)
         started = time.perf_counter()
         if requested_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX:
             if self.support_execution == KERNEL_SUPPORT_EXECUTION_CPU:
@@ -1089,9 +1079,7 @@ class _KernelSupportProvider:
                     if self.support_execution == KERNEL_SUPPORT_EXECUTION_GPU
                     else "symmetric_tiled_cpu"
                 )
-                metrics["knn_support_reuse_fallback_provider"] = knn_metrics.get(
-                    "support_provider"
-                )
+                metrics["knn_support_reuse_fallback_provider"] = knn_metrics.get("support_provider")
             elif self.knn_prefix_support_used:
                 metrics.update(
                     {
@@ -1435,9 +1423,7 @@ def normalized_kernel_matrix(
         for source_index in range(values.shape[0]):
             with np.errstate(over="raise", invalid="raise"):
                 try:
-                    distances = np.sqrt(
-                        np.sum((values - values[source_index]) ** 2, axis=1)
-                    )
+                    distances = np.sqrt(np.sum((values - values[source_index]) ** 2, axis=1))
                 except FloatingPointError as exc:
                     raise ValueError("kernel distance overflowed or became invalid") from exc
             _effective, _supported, raw = evaluate_raw_kernel_pairs(
@@ -1652,16 +1638,10 @@ def evaluate_leave_one_out_objective(
                 diagnostics[metric_name] = metric_value
             elif isinstance(metric_value, (int, float, np.integer, np.floating)):
                 diagnostics[metric_name] = metric_value
-        diagnostics["support_size_per_candidate"] = [
-            provider_metrics.get("support_count_mean")
-        ]
+        diagnostics["support_size_per_candidate"] = [provider_metrics.get("support_count_mean")]
         diagnostics["loo_provider_identity"] = provider_metrics.get("support_provider")
-        diagnostics["loo_provider_reuse_reason"] = provider_metrics.get(
-            "knn_support_reuse_reason"
-        )
-        diagnostics["support_max_per_candidate"] = [
-            provider_metrics.get("support_count_max")
-        ]
+        diagnostics["loo_provider_reuse_reason"] = provider_metrics.get("knn_support_reuse_reason")
+        diagnostics["support_max_per_candidate"] = [provider_metrics.get("support_count_max")]
         zero_rows = incoming_positive == 0
         diagnostics["zero_incoming_off_diagonal_count"] = int(np.count_nonzero(zero_rows))
         diagnostics["first_zero_incoming_off_diagonal_row"] = (
@@ -1928,9 +1908,7 @@ def evaluate_leave_one_out_objectives(
                 if bandwidth_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
                 else "generic-exact-v1"
             ),
-            "knn_support_fingerprint": (
-                knn_support.fingerprint if knn_support is not None else ""
-            ),
+            "knn_support_fingerprint": (knn_support.fingerprint if knn_support is not None else ""),
             "knn_effective_radii": (
                 _array_digest(np.asarray(knn_effective_radii, dtype=np.float64))
                 if knn_effective_radii is not None
@@ -2017,10 +1995,7 @@ def evaluate_leave_one_out_objectives(
                 incoming_positive_raw[...] = saved_incoming_positive_raw
             else:
                 diagnostic_counters_complete = False
-            if (
-                not isinstance(saved_boundary_ties, list)
-                or len(saved_boundary_ties) != batch_count
-            ):
+            if not isinstance(saved_boundary_ties, list) or len(saved_boundary_ties) != batch_count:
                 raise CheckpointValidationError(
                     "LOO checkpoint boundary diagnostics are incompatible"
                 )
@@ -2070,8 +2045,7 @@ def evaluate_leave_one_out_objectives(
         checkpoint_seconds += max(0.0, time.perf_counter() - checkpoint_started)
         checkpoint_bytes += max(
             0,
-            int(after.get("array_bytes_written", 0))
-            - int(before.get("array_bytes_written", 0)),
+            int(after.get("array_bytes_written", 0)) - int(before.get("array_bytes_written", 0)),
         )
         checkpoint_writes += 1
         last_checkpoint_cursor = int(cursor)
@@ -2480,16 +2454,13 @@ def evaluate_leave_one_out_objectives(
         gpu_pairs = int(diagnostics.get("gpu_fp64_evaluations", 0) or 0)
         if gpu_pairs:
             diagnostics["gpu_conservative_candidate_density"] = (
-                int(diagnostics.get("gpu_conservative_candidate_count", 0) or 0)
-                / gpu_pairs
+                int(diagnostics.get("gpu_conservative_candidate_count", 0) or 0) / gpu_pairs
             )
         diagnostics["support_size_per_candidate"] = provider_metrics.get(
             "support_size_per_candidate", operational_metrics["support_size_per_candidate"]
         )
         diagnostics["loo_provider_identity"] = provider_metrics.get("support_provider")
-        diagnostics["loo_provider_reuse_reason"] = provider_metrics.get(
-            "knn_support_reuse_reason"
-        )
+        diagnostics["loo_provider_reuse_reason"] = provider_metrics.get("knn_support_reuse_reason")
         diagnostics["support_max_per_candidate"] = provider_metrics.get(
             "support_max_per_candidate", operational_metrics["support_max_per_candidate"]
         )
@@ -2509,9 +2480,7 @@ def evaluate_leave_one_out_objectives(
             for batch_index in range(batch_count):
                 zero = incoming_positive_raw[batch_index] == 0
                 zero_counts.append(int(np.count_nonzero(zero)))
-                first_zero_rows.append(
-                    int(np.flatnonzero(zero)[0]) if np.any(zero) else None
-                )
+                first_zero_rows.append(int(np.flatnonzero(zero)[0]) if np.any(zero) else None)
                 geometric_zero = incoming_geometric[batch_index] == 0
                 geometric_absent_counts.append(int(np.count_nonzero(zero & geometric_zero)))
                 nonrepresentable_counts.append(int(np.count_nonzero(zero & ~geometric_zero)))
@@ -2806,9 +2775,7 @@ def build_sparse_atomic_kernel_graph(
         ),
         knn_floor=(
             float(
-                pool.reference_measure_config.get(
-                    "tolerance", DEFAULT_REFERENCE_MEASURE_TOLERANCE
-                )
+                pool.reference_measure_config.get("tolerance", DEFAULT_REFERENCE_MEASURE_TOLERANCE)
             )
             if frozen.c == 1.0
             and frozen.kernel_bandwidth_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
@@ -2979,9 +2946,7 @@ def build_sparse_atomic_kernel_graph(
             bandwidth_fingerprint=frozen.fingerprint,
             transform_fingerprint=pool.transform_fingerprint,
             fingerprint=graph_fingerprint,
-            source_bandwidth_orientation=kernel_bandwidth_orientation(
-                frozen.kernel_bandwidth_rule
-            ),
+            source_bandwidth_orientation=kernel_bandwidth_orientation(frozen.kernel_bandwidth_rule),
             kernel_bandwidth_rule=frozen.kernel_bandwidth_rule,
             kernel_bandwidth_rule_version=frozen.kernel_bandwidth_rule_version,
         )
@@ -3373,8 +3338,7 @@ def build_streamed_candidate_contributions(
     if storage_mode == "auto":
         storage_mode = (
             "disk"
-            if storage_path is not None
-            or minimum_memory_plan_bytes > max(1, remaining_budget // 2)
+            if storage_path is not None or minimum_memory_plan_bytes > max(1, remaining_budget // 2)
             else "memory"
         )
     logger.info(
@@ -3404,8 +3368,7 @@ def build_streamed_candidate_contributions(
                 existing.pool_fingerprint != pool.fingerprint
                 or existing.kernel_operator_fingerprint != operator_fingerprint
                 or existing.kernel_bandwidth_rule != frozen.kernel_bandwidth_rule
-                or existing.kernel_bandwidth_rule_version
-                != frozen.kernel_bandwidth_rule_version
+                or existing.kernel_bandwidth_rule_version != frozen.kernel_bandwidth_rule_version
                 or tuple(existing.candidate_ids) != candidate_ids
                 or existing.row_count != n_rows
             ):
@@ -3594,11 +3557,7 @@ def build_streamed_candidate_contributions(
                 _checked_product(8, n_rows, name="support-size workspace"),
                 n_rows,
                 _checked_product(32, support_count, name="support query workspace"),
-                (
-                    support_provider.index.index_bytes
-                    if support_provider.index is not None
-                    else 0
-                ),
+                (support_provider.index.index_bytes if support_provider.index is not None else 0),
             ),
             name="candidate workspace",
         )
@@ -3708,9 +3667,7 @@ def build_streamed_candidate_contributions(
                 if frozen.kernel_bandwidth_rule == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
                 else "generic-exact-v1"
             ),
-            "knn_support_fingerprint": (
-                knn_support.fingerprint if knn_support is not None else ""
-            ),
+            "knn_support_fingerprint": (knn_support.fingerprint if knn_support is not None else ""),
             "knn_effective_radii": (
                 _array_digest(np.asarray(frozen.radii, dtype=np.float64))
                 if knn_support is not None
@@ -3835,9 +3792,7 @@ def build_streamed_candidate_contributions(
         else None
     )
     checkpoint_same_filesystem = aggregation_checkpoint is not None and (
-        scratch_device is None
-        or checkpoint_device is None
-        or scratch_device == checkpoint_device
+        scratch_device is None or checkpoint_device is None or scratch_device == checkpoint_device
     )
     checkpoint_bytes_on_disk = (
         aggregation_checkpoint.bytes_on_disk
@@ -4165,9 +4120,7 @@ def build_streamed_candidate_contributions(
                         _checked_sum(
                             (
                                 spool_bytes,
-                                checkpoint_bytes_on_disk
-                                if checkpoint_same_filesystem
-                                else 0,
+                                checkpoint_bytes_on_disk if checkpoint_same_filesystem else 0,
                             ),
                             name="candidate spool and checkpoint reservation",
                         ),
@@ -4339,11 +4292,10 @@ def build_streamed_candidate_contributions(
                         if checkpoint_same_filesystem
                         else checkpoint_bytes_on_disk
                     )
-                    should_commit = (
-                        aggregation_checkpoint.pending_row_count
-                        >= int(checkpoint_commit_every_candidates)
-                        or time.perf_counter() - checkpoint_last_commit
-                        >= float(checkpoint_commit_every_seconds)
+                    should_commit = aggregation_checkpoint.pending_row_count >= int(
+                        checkpoint_commit_every_candidates
+                    ) or time.perf_counter() - checkpoint_last_commit >= float(
+                        checkpoint_commit_every_seconds
                     )
                     if should_commit:
                         commit_started = time.perf_counter()
@@ -4359,17 +4311,13 @@ def build_streamed_candidate_contributions(
                             else checkpoint_bytes_on_disk
                         )
                         metrics = aggregation_checkpoint.metrics_snapshot()
-                        manifest_bytes_total = int(
-                            metrics.get("manifest_bytes_written", 0)
-                        )
+                        manifest_bytes_total = int(metrics.get("manifest_bytes_written", 0))
                         manifest_bytes_delta = max(
                             0,
                             manifest_bytes_total - checkpoint_manifest_bytes_written,
                         )
                         checkpoint_manifest_bytes_written = manifest_bytes_total
-                        current_stat_seconds = float(
-                            metrics.get("filesystem_stat_seconds", 0.0)
-                        )
+                        current_stat_seconds = float(metrics.get("filesystem_stat_seconds", 0.0))
                         stat_delta = max(
                             0.0,
                             current_stat_seconds - checkpoint_filesystem_stat_seconds,
@@ -4390,9 +4338,7 @@ def build_streamed_candidate_contributions(
                     _checked_sum(
                         (
                             spool_bytes,
-                            checkpoint_bytes_on_disk
-                            if checkpoint_same_filesystem
-                            else 0,
+                            checkpoint_bytes_on_disk if checkpoint_same_filesystem else 0,
                         ),
                         name="candidate spool and checkpoint reservation",
                     ),

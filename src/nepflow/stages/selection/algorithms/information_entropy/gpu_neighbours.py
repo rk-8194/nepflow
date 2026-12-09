@@ -168,9 +168,7 @@ def _safe_fp64_distance_pairs(
         delta = targets - query
         magnitude = np.abs(delta)
         nonzero = magnitude != 0.0
-        normal_difference = (~nonzero) | (
-            magnitude >= 2.0 * np.sqrt(np.finfo(np.float64).tiny)
-        )
+        normal_difference = (~nonzero) | (magnitude >= 2.0 * np.sqrt(np.finfo(np.float64).tiny))
         squared = delta * delta
         normal_square = (~nonzero) | (squared >= 2.0 * np.finfo(np.float64).tiny)
         squared_sum = np.sum(squared, axis=1, dtype=np.float64)
@@ -596,8 +594,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                 distance_squared = cp.sum(delta, axis=2, dtype=cp.float64)
                 sum_safe = cp.isfinite(distance_squared) & (
                     distance_squared
-                    <= np.finfo(np.float64).max
-                    / float(1.0 + self.certification_relative_bound)
+                    <= np.finfo(np.float64).max / float(1.0 + self.certification_relative_bound)
                 )
                 pair_safe = difference_safe & difference_finite & square_safe & square_finite
                 pair_safe &= sum_safe
@@ -613,9 +610,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                     axis=1,
                 )
                 selected_partition = partition[:, :keep_count]
-                selected_squared = cp.take_along_axis(
-                    distance_squared, selected_partition, axis=1
-                )
+                selected_squared = cp.take_along_axis(distance_squared, selected_partition, axis=1)
                 selected_distances = cp.sqrt(selected_squared)
                 self._synchronize()
                 compute_elapsed = max(0.0, time.perf_counter() - compute_started)
@@ -825,12 +820,8 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                 axis=1,
             )
             selected_partition = partition[:, :keep_count]
-            selected_indices = cp.take_along_axis(
-                combined_indices, selected_partition, axis=1
-            )
-            selected_distances = cp.take_along_axis(
-                combined_distances, selected_partition, axis=1
-            )
+            selected_indices = cp.take_along_axis(combined_indices, selected_partition, axis=1)
+            selected_distances = cp.take_along_axis(combined_distances, selected_partition, axis=1)
             excluded_distances = cp.take_along_axis(
                 combined_distances,
                 partition[:, int(keep_count) : int(keep_count) + 1],
@@ -873,8 +864,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
         """Check arithmetic safety for one source, not the complete pool."""
 
         return bool(
-            np.all(np.isfinite(query))
-            and np.all(np.abs(query) <= self._max_safe_component)
+            np.all(np.isfinite(query)) and np.all(np.abs(query) <= self._max_safe_component)
         )
 
     def _gpu_cpu_lower_interval(
@@ -906,9 +896,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
         denominator = float(1.0 + self.certification_direct_relative_bound)
         denominator = float(_outward_upper(denominator))
         if not np.isfinite(denominator) or denominator <= 1.0:
-            raise GPUCertificationError(
-                "direct GPU/CPU FP64 lower interval is not representable"
-            )
+            raise GPUCertificationError("direct GPU/CPU FP64 lower interval is not representable")
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             lower[safe] = np.asarray(
                 _outward_lower(distances[safe] / denominator), dtype=np.float64
@@ -924,9 +912,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
         cp = self._cp
         denominator = float(_outward_upper(1.0 + self.certification_direct_relative_bound))
         if not np.isfinite(denominator) or denominator <= 1.0:
-            raise GPUCertificationError(
-                "GPU omission lower-bound denominator is not representable"
-            )
+            raise GPUCertificationError("GPU omission lower-bound denominator is not representable")
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             lower = reported / denominator
         nextafter = getattr(cp, "nextafter", None)
@@ -986,9 +972,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
 
         canonical_started = time.perf_counter()
         initial_locations = np.asarray(reported_locations, dtype=np.int64)
-        initial_values = self._distance_values(
-            query, self.unique_locations[initial_locations]
-        )
+        initial_values = self._distance_values(query, self.unique_locations[initial_locations])
         initial_values[initial_locations == int(source_location)] = np.inf
         initial_order = np.lexsort(
             (
@@ -1017,11 +1001,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                     )
                     self.reference_shards += 1
 
-                candidate_bytes = int(
-                    target_count * 16
-                    + (int(k) + target_count) * 16
-                    + 8192
-                )
+                candidate_bytes = int(target_count * 16 + (int(k) + target_count) * 16 + 8192)
                 self.host_workspace_peak_bytes = max(
                     self.host_workspace_peak_bytes, candidate_bytes
                 )
@@ -1088,9 +1068,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                         candidate_mask = np.ones(target_count, dtype=bool)
                         if np.any(interval_safe):
                             self.boundary_interval_overlap_count += int(
-                                np.count_nonzero(
-                                    gpu_lower[interval_safe] <= cpu_boundary_upper
-                                )
+                                np.count_nonzero(gpu_lower[interval_safe] <= cpu_boundary_upper)
                             )
                             candidate_mask[interval_safe] = (
                                 gpu_lower[interval_safe] <= cpu_boundary_upper
@@ -1105,9 +1083,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                         )
                         if candidate_count == 0:
                             continue
-                        attempted_candidates = (
-                            refinement_candidates_this_source + candidate_count
-                        )
+                        attempted_candidates = refinement_candidates_this_source + candidate_count
                         if attempted_candidates > self.max_cpu_refinement_candidates:
                             self.cpu_refinement_budget_exhausted += 1
                             raise GPUCertificationError(
@@ -1124,9 +1100,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                             np.concatenate((best_locations, candidate_locations))
                         )
                         combined_bytes = int(
-                            combined_locations.nbytes
-                            + (combined_locations.size * 8)
-                            + 4096
+                            combined_locations.nbytes + (combined_locations.size * 8) + 4096
                         )
                         self.host_workspace_peak_bytes = max(
                             self.host_workspace_peak_bytes, combined_bytes
@@ -1144,9 +1118,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                         )
                         best_locations = combined_locations[combined_order][: int(k)].copy()
                         best_distances = combined_values[combined_order][: int(k)].copy()
-                        cpu_elapsed += max(
-                            0.0, time.perf_counter() - combined_values_started
-                        )
+                        cpu_elapsed += max(0.0, time.perf_counter() - combined_values_started)
                 finally:
                     gpu_targets = None
         finally:
@@ -1264,9 +1236,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
             else float(np.inf)
         )
         omitted_bound = min(float(omission_bound), float(merge_bound))
-        legacy_omitted_bound = min(
-            float(legacy_omission_bound), float(legacy_merge_bound)
-        )
+        legacy_omitted_bound = min(float(legacy_omission_bound), float(legacy_merge_bound))
         omitted = certified_locations.size < int(self.unique_locations.shape[0] - 1)
         cpu_boundary_upper = (
             float(_outward_upper(reported_boundary))
@@ -1647,9 +1617,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                     global_distances = cp.full((state_count, keep_count), np.inf, dtype=cp.float64)
                     omission_bounds = cp.full((state_count,), np.inf, dtype=cp.float64)
                     merge_bounds = cp.full((state_count,), np.inf, dtype=cp.float64)
-                    certified_omission_lower = cp.full(
-                        (state_count,), np.inf, dtype=cp.float64
-                    )
+                    certified_omission_lower = cp.full((state_count,), np.inf, dtype=cp.float64)
                     omission_interval_unsafe = cp.zeros((state_count,), dtype=bool)
                     self._synchronize()
             except Exception as exc:
@@ -1807,15 +1775,11 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                             dtype=np.float64,
                         )
                         host_certified_omission_lower = np.asarray(
-                            cp.asnumpy(
-                                certified_omission_lower[state_start:state_stop]
-                            ),
+                            cp.asnumpy(certified_omission_lower[state_start:state_stop]),
                             dtype=np.float64,
                         )
                         host_omission_interval_unsafe = np.asarray(
-                            cp.asnumpy(
-                                omission_interval_unsafe[state_start:state_stop]
-                            ),
+                            cp.asnumpy(omission_interval_unsafe[state_start:state_stop]),
                             dtype=bool,
                         )
                         synchronization = self._synchronize()
@@ -1845,9 +1809,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                             certified_omission_lower_bound=float(
                                 host_certified_omission_lower[offset]
                             ),
-                            omission_interval_unsafe=bool(
-                                host_omission_interval_unsafe[offset]
-                            ),
+                            omission_interval_unsafe=bool(host_omission_interval_unsafe[offset]),
                         )
                         if locations.size != order_k:
                             raise GPUCertificationError(
@@ -2672,9 +2634,7 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                 "gpu_certification_seconds": float(self.certification_seconds),
                 "gpu_cpu_verification_seconds": float(self.cpu_verification_seconds),
                 "gpu_certification_rescans": int(self.certification_rescans),
-                "gpu_first_pass_fp64_evaluations": int(
-                    self.first_pass_fp64_evaluations
-                ),
+                "gpu_first_pass_fp64_evaluations": int(self.first_pass_fp64_evaluations),
                 "gpu_extra_refinement_fp64_evaluations": int(
                     self.extra_refinement_fp64_evaluations
                 ),
@@ -2700,37 +2660,17 @@ class ExactTiledGPUNeighbourIndex(TiledCPUNeighbourIndex):
                 "gpu_boundary_refinement_max_candidate_set": int(
                     self.boundary_refinement_max_candidate_set
                 ),
-                "gpu_boundary_interval_unsafe_count": int(
-                    self.boundary_interval_unsafe_count
-                ),
-                "gpu_omission_interval_unsafe_count": int(
-                    self.omission_interval_unsafe_count
-                ),
-                "gpu_boundary_interval_overlap_count": int(
-                    self.boundary_interval_overlap_count
-                ),
-                "gpu_cpu_refinement_candidate_count": int(
-                    self.cpu_refinement_candidate_count
-                ),
-                "gpu_max_cpu_refinement_candidates": int(
-                    self.max_cpu_refinement_candidates
-                ),
-                "gpu_cpu_refinement_budget_exhausted": int(
-                    self.cpu_refinement_budget_exhausted
-                ),
-                "gpu_boundary_refinement_gpu_seconds": float(
-                    self.boundary_refinement_gpu_seconds
-                ),
+                "gpu_boundary_interval_unsafe_count": int(self.boundary_interval_unsafe_count),
+                "gpu_omission_interval_unsafe_count": int(self.omission_interval_unsafe_count),
+                "gpu_boundary_interval_overlap_count": int(self.boundary_interval_overlap_count),
+                "gpu_cpu_refinement_candidate_count": int(self.cpu_refinement_candidate_count),
+                "gpu_max_cpu_refinement_candidates": int(self.max_cpu_refinement_candidates),
+                "gpu_cpu_refinement_budget_exhausted": int(self.cpu_refinement_budget_exhausted),
+                "gpu_boundary_refinement_gpu_seconds": float(self.boundary_refinement_gpu_seconds),
                 "gpu_first_pass_gpu_seconds": float(self.first_pass_gpu_seconds),
-                "gpu_extra_refinement_gpu_seconds": float(
-                    self.extra_refinement_gpu_seconds
-                ),
-                "gpu_boundary_refinement_cpu_seconds": float(
-                    self.boundary_refinement_cpu_seconds
-                ),
-                "gpu_full_rescan_last_resort_count": int(
-                    self.full_rescan_last_resort_count
-                ),
+                "gpu_extra_refinement_gpu_seconds": float(self.extra_refinement_gpu_seconds),
+                "gpu_boundary_refinement_cpu_seconds": float(self.boundary_refinement_cpu_seconds),
+                "gpu_full_rescan_last_resort_count": int(self.full_rescan_last_resort_count),
                 "gpu_certified_tiles": int(self.certified_tiles),
                 "gpu_final_certifications": int(self.final_certifications),
                 "gpu_certification_relative_bound": float(self.certification_relative_bound),

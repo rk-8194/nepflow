@@ -218,45 +218,31 @@ def _gpu_timing_observation(metrics: dict[str, Any]) -> dict[str, Any]:
         "distance_reduction_seconds": float(
             metrics.get("gpu_distance_reduction_seconds", 0.0) or 0.0
         ),
-        "active_kernel_seconds": float(
-            metrics.get("gpu_active_kernel_seconds_sum", 0.0) or 0.0
-        ),
+        "active_kernel_seconds": float(metrics.get("gpu_active_kernel_seconds_sum", 0.0) or 0.0),
         "launch_allocation_seconds": float(
             metrics.get("gpu_launch_allocation_seconds", 0.0) or 0.0
         ),
         "allocation_seconds": float(metrics.get("gpu_allocation_seconds", 0.0) or 0.0),
-        "synchronization_seconds": float(
-            metrics.get("gpu_synchronization_seconds", 0.0) or 0.0
-        ),
+        "synchronization_seconds": float(metrics.get("gpu_synchronization_seconds", 0.0) or 0.0),
         "candidate_compaction_seconds": float(
             metrics.get("gpu_candidate_compaction_seconds", 0.0) or 0.0
         ),
-        "compact_d2h_seconds": float(
-            metrics.get("gpu_compact_candidate_d2h_seconds", 0.0) or 0.0
-        ),
-        "cpu_verification_seconds": float(
-            metrics.get("gpu_cpu_verification_seconds", 0.0) or 0.0
-        ),
+        "compact_d2h_seconds": float(metrics.get("gpu_compact_candidate_d2h_seconds", 0.0) or 0.0),
+        "cpu_verification_seconds": float(metrics.get("gpu_cpu_verification_seconds", 0.0) or 0.0),
         "support_wall_seconds": float(metrics.get("support_query_wall_seconds", 0.0) or 0.0),
         "distance_comparisons": int(metrics.get("gpu_fp64_evaluations", 0) or 0),
         "distance_comparisons_per_second": float(
             metrics.get("gpu_distance_comparisons_per_second", 0.0) or 0.0
         ),
-        "launch_equivalent_count": int(
-            metrics.get("gpu_kernel_launch_equivalent_count", 0) or 0
-        ),
+        "launch_equivalent_count": int(metrics.get("gpu_kernel_launch_equivalent_count", 0) or 0),
         "launch_equivalent_per_tile": float(
             metrics.get("gpu_launch_equivalent_per_tile", 0.0) or 0.0
         ),
         "allocation_count": int(metrics.get("gpu_allocation_count", 0) or 0),
         "allocation_bytes": int(metrics.get("gpu_allocation_bytes", 0) or 0),
-        "device_workspace_peak_bytes": int(
-            metrics.get("gpu_device_workspace_peak_bytes", 0) or 0
-        ),
+        "device_workspace_peak_bytes": int(metrics.get("gpu_device_workspace_peak_bytes", 0) or 0),
         "memory_pool_peak_bytes": int(metrics.get("gpu_memory_pool_peak_bytes", 0) or 0),
-        "candidate_density": float(
-            metrics.get("gpu_conservative_candidate_density", 0.0) or 0.0
-        ),
+        "candidate_density": float(metrics.get("gpu_conservative_candidate_density", 0.0) or 0.0),
     }
 
 

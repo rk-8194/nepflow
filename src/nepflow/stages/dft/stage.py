@@ -11,6 +11,7 @@ from pathlib import Path
 from nepflow.config import NepflowConfig
 from nepflow.dft.backend import DftBackend
 from nepflow.dft.vasp.backend import VaspBackend
+from nepflow.dft.vasp.recovery import VaspRecoveryPolicy
 from nepflow.dft.vasp.resource_memory import (
     VaspMemoryObservation,
     default_vasp_resources,
@@ -19,7 +20,6 @@ from nepflow.dft.vasp.resource_memory import (
     predict_vasp_params,
     resolve_memory_path,
 )
-from nepflow.dft.vasp.recovery import VaspRecoveryPolicy
 from nepflow.errors import StateError, VaspError
 from nepflow.hpc.resources import (
     SITE_ENVIRONMENT_PROLOGUE,
@@ -63,9 +63,7 @@ def _write_failure_report(
     """Persist terminal DFT failures using the authoritative StateStore rows."""
 
     failed_records = tuple(
-        record
-        for record in execution.records
-        if record.status in {"failed", "cancelled"}
+        record for record in execution.records if record.status in {"failed", "cancelled"}
     )
     if not failed_records:
         return None
@@ -86,9 +84,7 @@ def _write_failure_report(
             raise StateError(f"Malformed DFT calculation state: {calculation_id}")
         item = prepared_by_calculation.get(calculation_id)
         calculation_metadata = (
-            calculation.get("metadata", {})
-            if isinstance(calculation, Mapping)
-            else {}
+            calculation.get("metadata", {}) if isinstance(calculation, Mapping) else {}
         )
         if not isinstance(calculation_metadata, Mapping):
             raise StateError(f"Malformed DFT calculation metadata: {calculation_id}")
@@ -120,9 +116,7 @@ def _write_failure_report(
         if evidence is not None and not isinstance(evidence, Mapping):
             raise StateError(f"Malformed DFT failure evidence: {record.attempt_id}")
         evidence = {} if evidence is None else dict(evidence)
-        attempt_metadata = (
-            attempt.get("metadata", {}) if isinstance(attempt, Mapping) else {}
-        )
+        attempt_metadata = attempt.get("metadata", {}) if isinstance(attempt, Mapping) else {}
         if not isinstance(attempt_metadata, Mapping):
             raise StateError(f"Malformed DFT attempt metadata: {record.attempt_id}")
 
@@ -239,11 +233,7 @@ class DftStageResult:
             f"{0 if execution is None else execution.non_terminal_count} non-terminal; "
             f"{reconciliation_message}"
         )
-        if (
-            execution is not None
-            and execution.all_terminal
-            and not execution.successful_count
-        ):
+        if execution is not None and execution.all_terminal and not execution.successful_count:
             summary += "; cannot advance to training without usable DFT data"
         if self.failure_report_path is not None:
             summary += f"; failure report: {self.failure_report_path}"
@@ -429,12 +419,10 @@ class DftStage:
             decision_metadata = metadata.get("resource_decision", {})
             if not isinstance(decision_metadata, Mapping):
                 decision_metadata = {}
-            starting_gpus_per_node = (
-                int(
-                    decision_metadata.get(
-                        "initial_gpus_per_node",
-                        record.resources.gpus_per_node if record.resources is not None else 1,
-                    )
+            starting_gpus_per_node = int(
+                decision_metadata.get(
+                    "initial_gpus_per_node",
+                    record.resources.gpus_per_node if record.resources is not None else 1,
                 )
             )
             initial_ncore = int(
@@ -444,7 +432,9 @@ class DftStage:
                     or max(2, config.hpc.cores_per_node // max(1, starting_gpus_per_node)),
                 )
             )
-            initial_kpar = int(decision_metadata.get("initial_kpar", record.inputs.calculation.kpar or 1))
+            initial_kpar = int(
+                decision_metadata.get("initial_kpar", record.inputs.calculation.kpar or 1)
+            )
             initial_nodes = int(
                 decision_metadata.get(
                     "initial_nodes", record.resources.nodes if record.resources is not None else 1
@@ -563,7 +553,11 @@ class DftStage:
                     n_kpoints_irr=features[2],
                     config=config,
                 )
-                reason = "sufficient .vasp_memory data" if prediction is not None else "insufficient .vasp_memory data"
+                reason = (
+                    "sufficient .vasp_memory data"
+                    if prediction is not None
+                    else "insufficient .vasp_memory data"
+                )
             except (OSError, UnicodeError, StateError, VaspError, ValueError) as exc:
                 prediction = None
                 features = None
@@ -594,7 +588,11 @@ class DftStage:
                 account=config.slurm.account,
                 partition=config.slurm.dft_partition,
             )
-            metadata = dict(latest.get("metadata", {})) if isinstance(latest.get("metadata"), Mapping) else {}
+            metadata = (
+                dict(latest.get("metadata", {}))
+                if isinstance(latest.get("metadata"), Mapping)
+                else {}
+            )
             metadata["resource_decision"] = {
                 "initial_ncore": prediction.ncore,
                 "initial_kpar": prediction.kpar,
@@ -632,7 +630,11 @@ class DftStage:
             )
             persisted = (resources, metadata)
         elif persisted is None:
-            metadata = dict(latest.get("metadata", {})) if latest and isinstance(latest.get("metadata"), Mapping) else {}
+            metadata = (
+                dict(latest.get("metadata", {}))
+                if latest and isinstance(latest.get("metadata"), Mapping)
+                else {}
+            )
             resources = cls._resources_from_attempt(latest, config)
             persisted = (resources, metadata)
 

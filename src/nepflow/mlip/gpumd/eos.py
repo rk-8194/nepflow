@@ -31,7 +31,6 @@ from .lattice import (
     _working_directory,
 )
 
-
 _KEY = JobKey("gpumd", "equation_of_state", "v1")
 
 
@@ -136,12 +135,7 @@ def parse_eos_result(
     if job.key != _KEY or job.model_run_id != model.model_run_id:
         raise MlipError("EOS job identity does not match the requested model/protocol")
     verify_materialized_job(job)
-    command = (
-        (job.working_directory / "run.in")
-        .read_text(encoding="utf-8")
-        .splitlines()[1]
-        .split()
-    )
+    command = (job.working_directory / "run.in").read_text(encoding="utf-8").splitlines()[1].split()
     if command[0] != "compute_cohesive" or command[3] != "6":
         raise MlipError("unsupported EOS command")
     minimum, maximum = float(command[1]), float(command[2])

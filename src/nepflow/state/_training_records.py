@@ -36,9 +36,7 @@ class TrainingRecordsMixin(StateStoreMixinSupport):
         ).fetchone()
         if current is not None:
             if current["dataset_id"] != dataset_id:
-                raise StateError(
-                    f"Training campaign {campaign_id} is owned by a different dataset"
-                )
+                raise StateError(f"Training campaign {campaign_id} is owned by a different dataset")
             return decode_row(current, ())
         dataset = self._connection.execute(
             "SELECT project_id FROM datasets WHERE dataset_id = ?",

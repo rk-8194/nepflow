@@ -863,8 +863,7 @@ def _process_dataset_split(
         member_index = report.record_requested(_record_structure_id(item), ordinal)
         rejection_details = (
             item.get("terminal_failure")
-            if isinstance(item, Mapping)
-            and isinstance(item.get("terminal_failure"), Mapping)
+            if isinstance(item, Mapping) and isinstance(item.get("terminal_failure"), Mapping)
             else None
         )
         try:
@@ -1101,8 +1100,7 @@ def _terminal_failure_dataset_member(
         raise StateError(f"StateStore DFT identity mismatch for {calculation_id}")
     if calculation.get("accepted_attempt_id") is not None:
         raise StateError(
-            "Terminal failed DFT calculation has an accepted attempt: "
-            f"{calculation_id}"
+            f"Terminal failed DFT calculation has an accepted attempt: {calculation_id}"
         )
 
     list_attempts = getattr(state_store, "list_dft_attempts", None)
@@ -1111,8 +1109,7 @@ def _terminal_failure_dataset_member(
     attempts = list_attempts(calculation_id)
     if not isinstance(attempts, (list, tuple)) or not attempts:
         raise StateError(
-            "StateStore has no attempts for terminal DFT calculation "
-            f"{calculation_id}"
+            f"StateStore has no attempts for terminal DFT calculation {calculation_id}"
         )
     if any(not isinstance(attempt, Mapping) for attempt in attempts):
         raise StateError(f"StateStore DFT attempt history is malformed for {calculation_id}")
@@ -1149,14 +1146,10 @@ def _terminal_failure_dataset_member(
     if evidence is None:
         evidence = {}
     if not isinstance(evidence, Mapping):
-        raise StateError(
-            f"StateStore DFT failure evidence is malformed for {calculation_id}"
-        )
+        raise StateError(f"StateStore DFT failure evidence is malformed for {calculation_id}")
     attempt_metadata = final_attempt.get("metadata", {})
     if not isinstance(attempt_metadata, Mapping):
-        raise StateError(
-            f"StateStore DFT attempt metadata is malformed for {calculation_id}"
-        )
+        raise StateError(f"StateStore DFT attempt metadata is malformed for {calculation_id}")
     failure_details = {
         "split": split.value,
         "structure_id": structure_id,

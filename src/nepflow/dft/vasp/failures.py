@@ -37,9 +37,7 @@ class VaspFailureEvidence:
         except OSError:
             output_log = ""
         try:
-            returncode = int(
-                (job_directory / EXIT_CODE_MARKER).read_text(encoding="utf-8").strip()
-            )
+            returncode = int((job_directory / EXIT_CODE_MARKER).read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             returncode = None
         output_lower = output_log.lower()

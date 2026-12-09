@@ -90,9 +90,9 @@ class LatticeMeasurement:
 
 
 def _backend_identity(backend: GpumdBackend) -> str:
-    return "gpumd-executable:" + canonical_json_bytes(
-        list(backend.executable_identity)
-    ).decode("utf-8")
+    return "gpumd-executable:" + canonical_json_bytes(list(backend.executable_identity)).decode(
+        "utf-8"
+    )
 
 
 def _require_regular_file(path: Path, label: str) -> Path:
@@ -148,8 +148,7 @@ def _validate_composition(atoms: Atoms, target: ResolvedPropertyTarget) -> None:
     total = float(len(atoms))
     actual = {symbol: count / total for symbol, count in actual_counts.items()}
     if set(actual) != set(expected) or any(
-        abs(actual.get(symbol, 0.0) - fraction) > 1.0e-8
-        for symbol, fraction in expected.items()
+        abs(actual.get(symbol, 0.0) - fraction) > 1.0e-8 for symbol, fraction in expected.items()
     ):
         raise ConfigurationError(
             f"structure composition does not match {target.target.property_id}"
@@ -165,11 +164,7 @@ def _reference_metadata(atoms: Atoms) -> tuple[str, tuple[int, int, int]]:
     repeats: list[int] = []
     for name in ("repeat_x", "repeat_y", "repeat_z"):
         value = atoms.info.get(name)
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, np.integer))
-            or int(value) < 1
-        ):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or int(value) < 1:
             raise ConfigurationError(f"lattice structure requires positive integer {name}")
         repeats.append(int(value))
     return phase.strip(), (repeats[0], repeats[1], repeats[2])
@@ -388,9 +383,7 @@ def _parse_relaxation(
     if job.key != _KEY or job.model_run_id != model.model_run_id:
         raise MlipError("lattice job identity does not match the requested model/protocol")
     verify_materialized_job(job)
-    settings = read_json_object(
-        job.working_directory / "analysis.json", error_type=MlipError
-    )
+    settings = read_json_object(job.working_directory / "analysis.json", error_type=MlipError)
     minimize = (job.working_directory / "run.in").read_text(encoding="utf-8").splitlines()[1]
     force_tolerance = float(minimize.split()[2])
     initial = _read_structure(job.working_directory / "model.xyz", "materialized lattice input")

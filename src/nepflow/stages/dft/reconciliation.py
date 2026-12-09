@@ -304,9 +304,7 @@ class DftReconciliationOrchestrator:
         current = tuple(records)
         while True:
             if slurm_deadline is not None and self._clock() >= slurm_deadline:
-                raise SelfResubmitExit(
-                    "SLURM walltime deadline reached during DFT reconciliation"
-                )
+                raise SelfResubmitExit("SLURM walltime deadline reached during DFT reconciliation")
 
             result = self.reconcile_once(current)
             current = result.records
@@ -327,9 +325,7 @@ class DftReconciliationOrchestrator:
                 return result
 
             if slurm_deadline is not None and self._clock() >= slurm_deadline:
-                raise SelfResubmitExit(
-                    "SLURM walltime deadline reached during DFT reconciliation"
-                )
+                raise SelfResubmitExit("SLURM walltime deadline reached during DFT reconciliation")
 
             if poll_interval_seconds > 0:
                 self._sleep(poll_interval_seconds)

@@ -239,9 +239,7 @@ class GenerationManifest:
 
         return {
             "schema_version": GENERATION_MANIFEST_SCHEMA,
-            "artifact": None
-            if self.artifact is None
-            else self.artifact.to_dict(project_root=root),
+            "artifact": None if self.artifact is None else self.artifact.to_dict(project_root=root),
             "path": persisted_path(self.path),
             "structure_ids": list(self.structure_ids),
             "count": self.count,

@@ -152,11 +152,9 @@ def _validate_equilibrium_source(
 
     relaxed = _last_frame(equilibrium_path)
     relaxed_cell, _volume = _validate_structure(relaxed, label="equilibrium relaxed structure")
-    if (
-        relaxed.get_chemical_symbols() != initial.get_chemical_symbols()
-        or tuple(bool(value) for value in relaxed.pbc)
-        != tuple(bool(value) for value in initial.pbc)
-    ):
+    if relaxed.get_chemical_symbols() != initial.get_chemical_symbols() or tuple(
+        bool(value) for value in relaxed.pbc
+    ) != tuple(bool(value) for value in initial.pbc):
         raise MlipError("equilibrium relaxed output species or periodicity is incompatible")
     _validate_composition(relaxed, target)
     relaxed_structure_sha256 = sha256_text(canonical_structure_text(relaxed))

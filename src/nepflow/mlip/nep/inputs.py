@@ -263,15 +263,11 @@ class NepInputRenderer:
                 continue
             fields = stripped.split(maxsplit=1)
             if fields and fields[0] == "generation":
-                if len(fields) != 2 or not re.fullmatch(
-                    r"[0-9]+(?:\s+#.*)?", fields[1]
-                ):
+                if len(fields) != 2 or not re.fullmatch(r"[0-9]+(?:\s+#.*)?", fields[1]):
                     raise MlipError("canonical NEP input has an invalid generation directive")
                 matches.append(index)
         if len(matches) != 1:
-            raise MlipError(
-                "canonical NEP input must contain exactly one generation directive"
-            )
+            raise MlipError("canonical NEP input must contain exactly one generation directive")
         index = matches[0]
         suffix = ""
         if "#" in lines[index]:

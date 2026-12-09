@@ -57,9 +57,7 @@ class TrainingRollbackService:
         for authority in authorities:
             generation = int(authority["execution_generation"])
             campaign_id = str(authority["campaign_id"])
-            for attempt in state_store.list_training_attempt_projections(
-                campaign_id, generation
-            ):
+            for attempt in state_store.list_training_attempt_projections(campaign_id, generation):
                 if attempt.get("status") not in {"submitting", "submitted", "running"}:
                     continue
                 job_id = attempt.get("job_id")
@@ -138,9 +136,7 @@ class TrainingRollbackService:
                     "rollback_invalidated",
                     payload,
                 )
-            campaign_payload = self._latest_campaign_payload(
-                state_store, campaign_id, generation
-            )
+            campaign_payload = self._latest_campaign_payload(state_store, campaign_id, generation)
             campaign_payload.update(
                 {
                     "campaign_id": campaign_id,

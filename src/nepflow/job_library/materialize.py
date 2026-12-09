@@ -31,8 +31,15 @@ from .registry import JobRegistry
 _MANIFEST_NAME = "scientific_job_manifest.json"
 _MANIFEST_SCHEMA = "nepflow.scientific_job_manifest.v1"
 _MANIFEST_FIELDS = {
-    "schema_version", "job_run_id", "definition_sha256", "context", "source_bindings",
-    "input_sha256", "rendered_sha256", "files", "expected_outputs",
+    "schema_version",
+    "job_run_id",
+    "definition_sha256",
+    "context",
+    "source_bindings",
+    "input_sha256",
+    "rendered_sha256",
+    "files",
+    "expected_outputs",
 }
 _CONTEXT_FIELDS = {"key", "parameters", "backend_identity", "model_run_id"}
 _KEY_FIELDS = {"engine", "protocol", "version", "canonical"}
@@ -129,9 +136,7 @@ def _render_bytes(
     except UnicodeError as exc:
         raise ArtifactError(f"Template is not valid UTF-8: {template_name}") from exc
     except (KeyError, IndexError, ValueError) as exc:
-        raise ConfigurationError(
-            f"Unresolved or malformed placeholder in {template_name}"
-        ) from exc
+        raise ConfigurationError(f"Unresolved or malformed placeholder in {template_name}") from exc
 
 
 def render_job_template(
@@ -203,8 +208,10 @@ def _manifest_identity(
         "definition_sha256": definition_sha256,
         "context": {
             "key": {
-                "engine": key.engine, "protocol": key.protocol,
-                "version": key.version, "canonical": key.canonical,
+                "engine": key.engine,
+                "protocol": key.protocol,
+                "version": key.version,
+                "canonical": key.canonical,
             },
             "parameters": dict(parameters),
             "backend_identity": backend_identity,
@@ -259,10 +266,16 @@ def _preflight_paths(
         existing = _existing_files(working_directory)
         unexpected = existing - set(expected_files)
         if unexpected:
-            raise StateError(f"Unmanifested job directory contains unexpected files: {sorted(unexpected)!r}")
+            raise StateError(
+                f"Unmanifested job directory contains unexpected files: {sorted(unexpected)!r}"
+            )
         for output in definition.outputs:
-            if safe_job_path(working_directory, output.relative_path, error_type=StateError).exists():
-                raise StateError(f"Unmanifested job directory contains stale output: {output.relative_path}")
+            if safe_job_path(
+                working_directory, output.relative_path, error_type=StateError
+            ).exists():
+                raise StateError(
+                    f"Unmanifested job directory contains stale output: {output.relative_path}"
+                )
 
 
 def _manifest_without_source_locations(manifest: Mapping[str, Any]) -> dict[str, Any]:
@@ -323,7 +336,9 @@ def verify_materialized_job(job: MaterializedJob) -> MaterializedJob:
     if manifest["definition_sha256"] != job.definition_sha256:
         raise StateError("Scientific job manifest definition hash changed")
     if key["canonical"] != job.key.canonical or (
-        key["engine"], key["protocol"], key["version"]
+        key["engine"],
+        key["protocol"],
+        key["version"],
     ) != (job.key.engine, job.key.protocol, job.key.version):
         raise StateError("Scientific job manifest key changed")
     if context["backend_identity"] != job.backend_identity:
@@ -341,10 +356,16 @@ def verify_materialized_job(job: MaterializedJob) -> MaterializedJob:
         ("rendered_sha256", dict(job.rendered_sha256)),
     ):
         value = manifest[field]
-        if not isinstance(value, Mapping) or any(
-            not isinstance(name, str) or not isinstance(digest, str) or _SHA256.fullmatch(digest) is None
-            for name, digest in value.items()
-        ) or dict(value) != expected:
+        if (
+            not isinstance(value, Mapping)
+            or any(
+                not isinstance(name, str)
+                or not isinstance(digest, str)
+                or _SHA256.fullmatch(digest) is None
+                for name, digest in value.items()
+            )
+            or dict(value) != expected
+        ):
             raise StateError(f"Scientific job manifest {field} changed")
 
     bindings = manifest["source_bindings"]
@@ -384,9 +405,9 @@ def verify_materialized_job(job: MaterializedJob) -> MaterializedJob:
         target = safe_job_path(root, relative_path, error_type=StateError)
         if not target.is_file() or target.is_symlink() or sha256_file(target) != expected_hash:
             raise StateError(f"Scientific job materialised file changed: {target}")
-    required_paths = {
-        binding["relative_path"] for binding in bindings
-    } | set(manifest["rendered_sha256"])
+    required_paths = {binding["relative_path"] for binding in bindings} | set(
+        manifest["rendered_sha256"]
+    )
     if not required_paths.issubset(files):
         raise StateError("Scientific job manifest omits declared materialised files")
 
@@ -453,7 +474,9 @@ def _build_plan(request: JobRequest, registry: JobRegistry) -> _MaterializationP
         if spec.name in bindings
     ]
     identity = _identity_payload(
-        definition, parameters, input_hashes,
+        definition,
+        parameters,
+        input_hashes,
         definition_sha256=definition_sha256,
         backend_identity=request.backend_identity,
         model_run_id=request.model_run_id,
@@ -473,14 +496,21 @@ def _build_plan(request: JobRequest, registry: JobRegistry) -> _MaterializationP
         expected_outputs=definition.outputs,
     )
     return _MaterializationPlan(
-        definition=definition, parameters=parameters, bindings=bindings,
-        input_hashes=input_hashes, rendered_hashes=rendered_hashes,
-        files=files, definition_sha256=definition_sha256, manifest=manifest,
+        definition=definition,
+        parameters=parameters,
+        bindings=bindings,
+        input_hashes=input_hashes,
+        rendered_hashes=rendered_hashes,
+        files=files,
+        definition_sha256=definition_sha256,
+        manifest=manifest,
     )
 
 
 def _manifest_matches(actual: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
-    return _manifest_without_source_locations(actual) == _manifest_without_source_locations(expected)
+    return _manifest_without_source_locations(actual) == _manifest_without_source_locations(
+        expected
+    )
 
 
 def materialize_job(request: JobRequest, *, registry: JobRegistry) -> MaterializedJob:
@@ -514,7 +544,8 @@ def materialize_job(request: JobRequest, *, registry: JobRegistry) -> Materializ
     if manifest_sha256 is None:  # pragma: no cover - required=True
         raise StateError(f"Could not hash scientific job manifest: {manifest_path}")
     job = MaterializedJob(
-        job_run_id=plan.manifest["job_run_id"], key=request.key,
+        job_run_id=plan.manifest["job_run_id"],
+        key=request.key,
         working_directory=working_directory,
         definition_sha256=plan.definition_sha256,
         input_sha256=plan.input_hashes,

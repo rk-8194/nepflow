@@ -283,21 +283,14 @@ class WorkflowState:
         if typed_target in {WorkflowStage.INIT, WorkflowStage.COMPLETED}:
             raise StateError(f"Stage cannot be a rollback target: {typed_target.value}")
         current = (
-            WorkflowStage.from_legacy(original)
-            if original is not None
-            else self.reconcile().stage
+            WorkflowStage.from_legacy(original) if original is not None else self.reconcile().stage
         )
         if self._ROLLBACK_ORDER.index(typed_target) > self._ROLLBACK_ORDER.index(current):
             raise StateError(
                 f"Cannot rollback from {current.value!r} to later stage {typed_target.value!r}"
             )
         if typed_target is WorkflowStage.SELECT:
-            path = (
-                self.marker_path.parent
-                / "structures"
-                / "generated"
-                / "generated_structures.xyz"
-            )
+            path = self.marker_path.parent / "structures" / "generated" / "generated_structures.xyz"
             try:
                 ready = path.is_file() and path.stat().st_size > 0
             except OSError as exc:
@@ -306,8 +299,7 @@ class WorkflowState:
                 ) from exc
             if not ready:
                 raise StateError(
-                    "Cannot rollback selection; generated structures are missing or empty: "
-                    f"{path}"
+                    f"Cannot rollback selection; generated structures are missing or empty: {path}"
                 )
         if typed_target is WorkflowStage.RUN_VASP:
             selected_dir = self.marker_path.parent / "structures" / "selected"

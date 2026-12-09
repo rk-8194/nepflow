@@ -201,9 +201,7 @@ def write_selected_structures(
                 "train_anchor_count": len(set(train_anchor_indices or [])),
                 "seed_anchor_policy": seed_anchor_policy,
                 "seed_anchor_count": len(seed_anchor_resolution or []),
-                "seed_anchor_resolution": [
-                    dict(item) for item in (seed_anchor_resolution or [])
-                ],
+                "seed_anchor_resolution": [dict(item) for item in (seed_anchor_resolution or [])],
                 "train_anchor_candidate_ids": [
                     all_candidate_ids[index] for index in sorted(set(train_anchor_indices or []))
                 ],
@@ -302,15 +300,13 @@ def read_selection_manifest(project_dir: Path) -> dict:
         if manifest.get("algorithm_id") == "information_entropy":
             if prefix_coverage is None:
                 raise ArtifactError(
-                    "Selection entropy prefix coverage diagnostics are missing: "
-                    f"{path}"
+                    f"Selection entropy prefix coverage diagnostics are missing: {path}"
                 )
             try:
                 validate_prefix_coverage_manifest(prefix_coverage, record)
             except (TypeError, ValueError) as exc:
                 raise ArtifactError(
-                    "Selection entropy prefix coverage diagnostics are malformed: "
-                    f"{path}"
+                    f"Selection entropy prefix coverage diagnostics are malformed: {path}"
                 ) from exc
     for filename in ("train.xyz", "test.xyz"):
         record = artifacts.get(filename)
@@ -381,8 +377,7 @@ def verify_selection_artifacts(
             convergence_report = reports_dir / "entropy_convergence.png"
             if not convergence_report.is_file() or convergence_report.stat().st_size == 0:
                 raise ArtifactError(
-                    "Selection entropy convergence plot is missing or empty: "
-                    f"{convergence_report}"
+                    f"Selection entropy convergence plot is missing or empty: {convergence_report}"
                 )
             coverage_report = reports_dir / "entropy_coverage_diagnostics.png"
             if not coverage_report.is_file() or coverage_report.stat().st_size == 0:

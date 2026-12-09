@@ -321,8 +321,7 @@ class GpumdBackend:
         output_path = working_directory / "out.xyz"
         if run_in_path.read_text(encoding="utf-8") != content:
             raise MlipError(
-                "Materialized GPUMD run.in differs from the requested protocol: "
-                f"{run_in_path}"
+                f"Materialized GPUMD run.in differs from the requested protocol: {run_in_path}"
             )
         return GpumdStaticInput(
             working_input_path,

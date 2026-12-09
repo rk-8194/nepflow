@@ -615,9 +615,7 @@ class WhiteningTransform:
             "eigenvectors": self.eigenvectors.tolist(),
             "retained_indices": list(self.retained_indices),
             "retained_dimensions": self.retained_dimensions,
-            "mean_fingerprint": sha256_bytes(
-                np.asarray(self.mean, dtype="<f8").tobytes()
-            ),
+            "mean_fingerprint": sha256_bytes(np.asarray(self.mean, dtype="<f8").tobytes()),
             "tolerance": self.tolerance,
             "regularization": self.regularization,
             "singular_policy": self.singular_policy,
@@ -671,7 +669,9 @@ class LocalEnvironmentRepresentation:
             weights.setflags(write=False)
             object.__setattr__(self, "target_weights", weights)
             if str(self.reference_measure_version).strip() != REFERENCE_MEASURE_VERSION:
-                raise ValueError("weighted local representations require the supported reference measure")
+                raise ValueError(
+                    "weighted local representations require the supported reference measure"
+                )
             if not str(self.reference_weights_fingerprint).strip():
                 raise ValueError("weighted local representations require a weights fingerprint")
             if reference_weights_fingerprint(weights) != self.reference_weights_fingerprint:
@@ -1055,9 +1055,7 @@ def _resolve_local_descriptor_workers(
     if isinstance(requested, bool) or not isinstance(requested, int) or requested < 0:
         raise ValueError("local_descriptor_workers must be a non-negative integer")
     allocation = (
-        _effective_local_cpu_allocation()
-        if cpu_allocation is None
-        else max(1, int(cpu_allocation))
+        _effective_local_cpu_allocation() if cpu_allocation is None else max(1, int(cpu_allocation))
     )
     if worker_cap is not None:
         if isinstance(worker_cap, bool) or not isinstance(worker_cap, int) or worker_cap < 1:
@@ -1474,7 +1472,7 @@ def fit_deterministic_whitening(
     if weights is None:
         covariance = (centred.T @ centred) / float(matrix.shape[0])
     else:
-        covariance = (centred.T @ (centred * weights[:, None]))
+        covariance = centred.T @ (centred * weights[:, None])
     covariance = (covariance + covariance.T) / 2.0
     eigenvalues, eigenvectors = np.linalg.eigh(covariance)
     order = np.argsort(-eigenvalues, kind="stable")
@@ -1492,14 +1490,14 @@ def fit_deterministic_whitening(
     covariance_fingerprint = sha256_bytes(np.asarray(covariance, dtype="<f8").tobytes())
     eigenvalue_fingerprint = sha256_bytes(np.asarray(eigenvalues, dtype="<f8").tobytes())
     identity_payload = {
-            "version": LOCAL_PREPROCESSING_VERSION,
-            "mean": sha256_bytes(np.asarray(mean, dtype="<f8").tobytes()),
-            "eigenvalues": eigenvalue_fingerprint,
-            "eigenvectors": sha256_bytes(np.asarray(eigenvectors, dtype="<f8").tobytes()),
-            "retained_indices": list(retained),
-            "tolerance": tolerance,
-            "regularization": regularization,
-            "singular_policy": policy,
+        "version": LOCAL_PREPROCESSING_VERSION,
+        "mean": sha256_bytes(np.asarray(mean, dtype="<f8").tobytes()),
+        "eigenvalues": eigenvalue_fingerprint,
+        "eigenvectors": sha256_bytes(np.asarray(eigenvectors, dtype="<f8").tobytes()),
+        "retained_indices": list(retained),
+        "tolerance": tolerance,
+        "regularization": regularization,
+        "singular_policy": policy,
     }
     if weights_fingerprint:
         identity_payload["target_weighting"] = {
@@ -1560,9 +1558,7 @@ def _local_identity(
         "reference_measure": {
             "version": reference_measure.version,
             "config": {
-                key: value
-                for key, value in reference_measure.config.items()
-                if key != "chunk_size"
+                key: value for key, value in reference_measure.config.items() if key != "chunk_size"
             },
             "weights_fingerprint": reference_measure.weights_fingerprint,
             # Keep scientifically determined occupancy evidence in the stable
@@ -1879,7 +1875,7 @@ def _load_local_representation_cache(
                 "eigenvalues": eigenvalues,
                 "eigenvectors": eigenvectors,
                 "retained_indices": retained_array,
-            "target_weights": target_weights,
+                "target_weights": target_weights,
             }
         for name, array in loaded_arrays.items():
             record = artifact_manifest["arrays"].get(name)

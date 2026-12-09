@@ -43,9 +43,7 @@ def _require_text(value: object, field: str) -> str:
 def _require_identifier(value: object, field: str) -> str:
     text = _require_text(value, field)
     if _IDENTIFIER.fullmatch(text) is None:
-        raise ConfigurationError(
-            f"{field} must match [a-z][a-z0-9_]*; got {text!r}"
-        )
+        raise ConfigurationError(f"{field} must match [a-z][a-z0-9_]*; got {text!r}")
     return text
 
 
@@ -122,9 +120,7 @@ def _validate_value(value: object, kind: ParameterKind, field: str) -> None:
         if not isinstance(value, str):
             raise ConfigurationError(f"{field} must be a string")
         if not _SAFE_TEMPLATE_VALUE.fullmatch(value):
-            raise ConfigurationError(
-                f"{field} must be a safe single-token template value"
-            )
+            raise ConfigurationError(f"{field} must be a safe single-token template value")
     elif kind == "int":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationError(f"{field} must be an integer")
@@ -171,9 +167,7 @@ class JobKey:
         _require_identifier(self.protocol, "protocol")
         version = _require_text(self.version, "version")
         if _VERSION.fullmatch(version) is None:
-            raise ConfigurationError(
-                f"version must match v[1-9][0-9]*; got {version!r}"
-            )
+            raise ConfigurationError(f"version must match v[1-9][0-9]*; got {version!r}")
 
     @property
     def canonical(self) -> str:
@@ -358,9 +352,14 @@ class MaterializedJob:
             raise ConfigurationError("materialized paths must be pathlib.Path values")
         if not _SHA256.fullmatch(self.definition_sha256):
             raise ConfigurationError("definition_sha256 must be a lowercase SHA-256 digest")
-        for field, values in (("input_sha256", self.input_sha256), ("rendered_sha256", self.rendered_sha256)):
+        for field, values in (
+            ("input_sha256", self.input_sha256),
+            ("rendered_sha256", self.rendered_sha256),
+        ):
             if not isinstance(values, Mapping) or any(
-                not isinstance(name, str) or not isinstance(value, str) or _SHA256.fullmatch(value) is None
+                not isinstance(name, str)
+                or not isinstance(value, str)
+                or _SHA256.fullmatch(value) is None
                 for name, value in values.items()
             ):
                 raise ConfigurationError(f"{field} must map names to lowercase SHA-256 digests")
@@ -376,9 +375,7 @@ class MaterializedJob:
         if not _SHA256.fullmatch(self.manifest_sha256):
             raise ConfigurationError("manifest_sha256 must be a lowercase SHA-256 digest")
         object.__setattr__(self, "input_sha256", MappingProxyType(dict(self.input_sha256)))
-        object.__setattr__(
-            self, "rendered_sha256", MappingProxyType(dict(self.rendered_sha256))
-        )
+        object.__setattr__(self, "rendered_sha256", MappingProxyType(dict(self.rendered_sha256)))
         object.__setattr__(self, "expected_outputs", tuple(self.expected_outputs))
 
 
@@ -400,7 +397,13 @@ __all__ = [
 
 
 _RESERVED_DESTINATIONS = frozenset(
-    {"scientific_job_manifest.json", "attempts", "run_scientific_job.sh", "stdout.log", "stderr.log"}
+    {
+        "scientific_job_manifest.json",
+        "attempts",
+        "run_scientific_job.sh",
+        "stdout.log",
+        "stderr.log",
+    }
 )
 
 

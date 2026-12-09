@@ -112,9 +112,7 @@ def _read_success_marker(run_directory: Path) -> dict[str, Any] | None:
     try:
         datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise MlipError(
-            "NEP training success marker has an invalid completion timestamp"
-        ) from exc
+        raise MlipError("NEP training success marker has an invalid completion timestamp") from exc
     return payload
 
 
@@ -124,11 +122,7 @@ def _target_generation(run_directory: Path) -> int:
         lines = input_path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as exc:
         raise MlipError(f"Could not read the attempt-local NEP input: {input_path}") from exc
-    matches = [
-        match
-        for line in lines
-        if (match := _GENERATION_LINE.fullmatch(line)) is not None
-    ]
+    matches = [match for line in lines if (match := _GENERATION_LINE.fullmatch(line)) is not None]
     if len(matches) != 1:
         raise MlipError(
             f"Attempt-local NEP input must contain exactly one generation target: {input_path}"
@@ -147,8 +141,7 @@ def parse_completion(run_directory: Path) -> TrainingCompletion:
     target = _target_generation(run_directory)
     observed = _observed_generation(run_directory)
     marker_matches_segment = marker is not None and (
-        marker["segment_target_generations"] == target
-        and marker["generation_offset"] >= 0
+        marker["segment_target_generations"] == target and marker["generation_offset"] >= 0
     )
     completed = (
         marker is not None
@@ -188,9 +181,7 @@ def parse_checkpoint(run_directory: Path) -> TrainingCheckpoint | None:
         raise MlipError("NEP checkpoint requires local loss.out progress")
     local_generation = history[-1].generation
     if local_generation <= 0 or local_generation > target:
-        raise MlipError(
-            "NEP checkpoint local generation is outside the attempt segment budget"
-        )
+        raise MlipError("NEP checkpoint local generation is outside the attempt segment budget")
     return TrainingCheckpoint(
         local_generation=local_generation,
         restart_path=restart_path.resolve(),

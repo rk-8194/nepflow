@@ -128,9 +128,7 @@ def validate_config(
                 "validate.target_set_path must be a project-relative path"
             ) from exc
         if not config.validation.enabled:
-            raise ConfigurationError(
-                "validate.target_set_path requires validation to be enabled"
-            )
+            raise ConfigurationError("validate.target_set_path requires validation to be enabled")
 
     if require_scientific_fields and not config.composition.elements:
         raise ConfigurationError("Required configuration composition.elements is missing")
@@ -597,9 +595,7 @@ def validate_config(
         "training_partition",
         "validation_partition",
     ):
-        _validate_scheduler_routing_value(
-            f"slurm.{field_name}", getattr(config.slurm, field_name)
-        )
+        _validate_scheduler_routing_value(f"slurm.{field_name}", getattr(config.slurm, field_name))
 
     return config
 

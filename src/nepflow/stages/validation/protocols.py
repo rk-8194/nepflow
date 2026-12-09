@@ -243,11 +243,21 @@ class ValidationCaseSpec:
         if not isinstance(self.protocol_key, str) or not self.protocol_key.strip():
             raise ValidationError("validation case protocol_key must not be blank")
         object.__setattr__(self, "protocol_key", self.protocol_key.strip())
-        if not isinstance(self.protocol_sha256, str) or _SHA256.fullmatch(self.protocol_sha256) is None:
-            raise ValidationError("validation case protocol_sha256 must be a lowercase SHA-256 digest")
+        if (
+            not isinstance(self.protocol_sha256, str)
+            or _SHA256.fullmatch(self.protocol_sha256) is None
+        ):
+            raise ValidationError(
+                "validation case protocol_sha256 must be a lowercase SHA-256 digest"
+            )
         if self.scientific_job_run_id is not None:
-            if not isinstance(self.scientific_job_run_id, str) or not self.scientific_job_run_id.strip():
-                raise ValidationError("validation case scientific_job_run_id must be nonblank when populated")
+            if (
+                not isinstance(self.scientific_job_run_id, str)
+                or not self.scientific_job_run_id.strip()
+            ):
+                raise ValidationError(
+                    "validation case scientific_job_run_id must be nonblank when populated"
+                )
             object.__setattr__(self, "scientific_job_run_id", self.scientific_job_run_id.strip())
         if self.ordinal < 0:
             raise ValidationError("validation case ordinal cannot be negative")
@@ -514,8 +524,13 @@ class ValidationPreparation:
         if not isinstance(self.protocol_key, str) or not self.protocol_key.strip():
             raise ValidationError("validation preparation protocol_key must not be blank")
         object.__setattr__(self, "protocol_key", self.protocol_key.strip())
-        if not isinstance(self.protocol_sha256, str) or _SHA256.fullmatch(self.protocol_sha256) is None:
-            raise ValidationError("validation preparation protocol_sha256 must be a lowercase SHA-256 digest")
+        if (
+            not isinstance(self.protocol_sha256, str)
+            or _SHA256.fullmatch(self.protocol_sha256) is None
+        ):
+            raise ValidationError(
+                "validation preparation protocol_sha256 must be a lowercase SHA-256 digest"
+            )
         object.__setattr__(self, "model_path", Path(self.model_path))
         object.__setattr__(self, "dataset_path", Path(self.dataset_path))
         cases = tuple(self.cases)
@@ -524,8 +539,13 @@ class ValidationPreparation:
         for case in cases:
             if case.model_run_id != self.model_run_id or case.dataset_id != self.dataset_id:
                 raise ValidationError("validation case identity does not match preparation")
-            if case.protocol_key != self.protocol_key or case.protocol_sha256 != self.protocol_sha256:
-                raise ValidationError("validation case protocol identity does not match preparation")
+            if (
+                case.protocol_key != self.protocol_key
+                or case.protocol_sha256 != self.protocol_sha256
+            ):
+                raise ValidationError(
+                    "validation case protocol identity does not match preparation"
+                )
             if case.scientific_job_run_id is None:
                 raise ValidationError("validation preparation cannot contain an unbound case")
         object.__setattr__(self, "cases", cases)

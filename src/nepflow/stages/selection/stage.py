@@ -553,7 +553,9 @@ class SelectionStage:
                                     "Persisted entropy selection requires the original ordered candidates"
                                 )
                             if local_representation is None:
-                                raise StateError("Entropy representation is unavailable for restore")
+                                raise StateError(
+                                    "Entropy representation is unavailable for restore"
+                                )
                             current_pool = build_entropy_pool(
                                 local_representation,
                                 reference_measure_tolerance=entropy.reference_measure_tolerance,
@@ -595,9 +597,7 @@ class SelectionStage:
                 else None
             ),
             reports_dir=(
-                project_dir / "reports"
-                if settings.algorithm == "information_entropy"
-                else None
+                project_dir / "reports" if settings.algorithm == "information_entropy" else None
             ),
         )
         if isinstance(training, TrainingSelection):
@@ -691,12 +691,8 @@ class SelectionStage:
                 "pool_fingerprint": entropy_result.pool_fingerprint,
                 "transform_fingerprint": getattr(pool, "transform_fingerprint", None),
                 "representation_fingerprint": getattr(pool, "representation_fingerprint", None),
-                "reference_measure_version": getattr(
-                    pool, "reference_measure_version", None
-                ),
-                "reference_measure_config": dict(
-                    getattr(pool, "reference_measure_config", {})
-                ),
+                "reference_measure_version": getattr(pool, "reference_measure_version", None),
+                "reference_measure_config": dict(getattr(pool, "reference_measure_config", {})),
                 "reference_weights_fingerprint": getattr(
                     pool, "reference_weights_fingerprint", None
                 ),

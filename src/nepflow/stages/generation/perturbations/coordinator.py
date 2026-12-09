@@ -863,9 +863,7 @@ class PerturbationCoordinator:
             raise ValueError("n_workers must be non-negative or at least one")
         runnable_tasks = max(1, task_count)
         allocation = (
-            cls._available_cpu_count()
-            if cpu_allocation is None
-            else max(1, int(cpu_allocation))
+            cls._available_cpu_count() if cpu_allocation is None else max(1, int(cpu_allocation))
         )
         if requested_workers == 0:
             return max(1, min(allocation, runnable_tasks))

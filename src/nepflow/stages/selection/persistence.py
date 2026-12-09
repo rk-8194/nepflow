@@ -239,9 +239,7 @@ def selection_parameters(
         raise StateError("Selection candidate and structure ID counts do not match")
 
     if str(settings.algorithm).strip().lower() == "information_entropy":
-        effective_seed_anchor_policy = (
-            "enabled" if settings.include_seed_structures else "opt_out"
-        )
+        effective_seed_anchor_policy = "enabled" if settings.include_seed_structures else "opt_out"
     else:
         effective_seed_anchor_policy = "disabled_for_fps"
     effective_seed_anchor_resolution = (
@@ -575,9 +573,7 @@ def restore_selection_result(
         )
     if expected_seed_anchor_policy is not None:
         if persisted_seed_policy != expected_seed_anchor_policy:
-            raise StateError(
-                "Persisted seed-anchor inclusion policy does not match current input"
-            )
+            raise StateError("Persisted seed-anchor inclusion policy does not match current input")
         if expected_resolution is not None:
             identity_fields = (
                 "seed_id",
@@ -587,8 +583,7 @@ def restore_selection_result(
                 "resolution",
             )
             persisted_identity = [
-                {key: item[key] for key in identity_fields}
-                for item in persisted_seed_resolution
+                {key: item[key] for key in identity_fields} for item in persisted_seed_resolution
             ]
             expected_identity = [
                 {key: item[key] for key in identity_fields} for item in expected_resolution

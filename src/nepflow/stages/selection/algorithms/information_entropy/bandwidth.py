@@ -314,9 +314,11 @@ def build_entropy_pool(
             if reference_measure_chunk_size is None
             else reference_measure_chunk_size
         )
-        if isinstance(effective_chunk_size, bool) or not isinstance(
-            effective_chunk_size, (int, np.integer)
-        ) or int(effective_chunk_size) < 1:
+        if (
+            isinstance(effective_chunk_size, bool)
+            or not isinstance(effective_chunk_size, (int, np.integer))
+            or int(effective_chunk_size) < 1
+        ):
             raise ValueError("reference_measure_chunk_size must be a positive integer")
         if not math.isclose(
             float(measure_config.get("tolerance", 0.0)),
@@ -347,9 +349,11 @@ def build_entropy_pool(
             if reference_measure_chunk_size is None
             else reference_measure_chunk_size
         )
-        if isinstance(effective_chunk_size, bool) or not isinstance(
-            effective_chunk_size, (int, np.integer)
-        ) or int(effective_chunk_size) < 1:
+        if (
+            isinstance(effective_chunk_size, bool)
+            or not isinstance(effective_chunk_size, (int, np.integer))
+            or int(effective_chunk_size) < 1
+        ):
             raise ValueError("reference_measure_chunk_size must be a positive integer")
         measure = estimate_reference_measure(
             values,
@@ -398,9 +402,7 @@ def build_entropy_pool(
         "weight_squared_sum",
     }
     identity_payload["reference_measure_diagnostics"] = {
-        key: value
-        for key, value in measure_diagnostics.items()
-        if key in stable_diagnostic_keys
+        key: value for key, value in measure_diagnostics.items() if key in stable_diagnostic_keys
     }
     pool_fingerprint = sha256_canonical_json(identity_payload)
     return EntropyPool(
@@ -605,9 +607,7 @@ def _freeze_from_neighbours(
     # artifacts carry a versioned rule identity and cannot collide with it.
     if bandwidth_rule != KERNEL_BANDWIDTH_RULE_ASYMMETRIC_SOURCE:
         identity["kernel_bandwidth_rule"] = bandwidth_rule
-        identity["kernel_bandwidth_rule_version"] = kernel_bandwidth_rule_version(
-            bandwidth_rule
-        )
+        identity["kernel_bandwidth_rule_version"] = kernel_bandwidth_rule_version(bandwidth_rule)
     return FrozenBandwidths(
         radii=effective_radii,
         bandwidths=bandwidths,
@@ -1029,8 +1029,7 @@ def _restore_calibration_grid_state(
             or active_cs[0] != expected_c
             or len(set(active_cs)) != len(active_cs)
             or any(value not in tuple(float(item) for item in domain_c) for value in active_cs)
-            or _loo_checkpoint_name(mode, active_k, active_cs)
-            != active_raw.get("checkpoint_name")
+            or _loo_checkpoint_name(mode, active_k, active_cs) != active_raw.get("checkpoint_name")
         ):
             raise CheckpointValidationError("calibration grid active batch is not canonical")
         active_batch = {
@@ -1096,9 +1095,7 @@ def _restore_calibration_grid_state(
         raise CheckpointValidationError("calibration grid elapsed walltime is invalid")
     retire_name = state.get("retire_checkpoint_name")
     if retire_name is not None and (
-        not isinstance(retire_name, str)
-        or not retire_name
-        or Path(retire_name).name != retire_name
+        not isinstance(retire_name, str) or not retire_name or Path(retire_name).name != retire_name
     ):
         raise CheckpointValidationError("calibration grid retirement handoff is invalid")
     raw_groups = state.get("c_batch_groups", [])
@@ -1899,9 +1896,7 @@ def calibrate_bandwidth(
                         [candidate_c * neighbours.radii[pilot_rows] for candidate_c in ordered]
                     )
                     pilot_target_bandwidths = (
-                        np.stack(
-                            [candidate_c * neighbours.radii for candidate_c in ordered]
-                        )
+                        np.stack([candidate_c * neighbours.radii for candidate_c in ordered])
                         if selected_settings.kernel_bandwidth_rule
                         == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
                         else None
@@ -1940,9 +1935,9 @@ def calibrate_bandwidth(
             finally:
                 pilot_seconds = max(0.0, time.perf_counter() - pilot_started)
                 pilot_provider.close()
-            operational_metrics["c_batch_pilot_seconds"] = operational_metrics.get(
-                "c_batch_pilot_seconds", 0.0
-            ) + pilot_seconds
+            operational_metrics["c_batch_pilot_seconds"] = (
+                operational_metrics.get("c_batch_pilot_seconds", 0.0) + pilot_seconds
+            )
             operational_metrics["c_batch_pilot_sources"] = operational_metrics.get(
                 "c_batch_pilot_sources", 0
             ) + int(sample_rows.size)
@@ -2048,8 +2043,7 @@ def calibrate_bandwidth(
             scale_to_pool = row_count / pilot_source_count
             scan_pairs = max(
                 1.0,
-                float(pilot_gpu_metrics.get("gpu_fp64_evaluations", 0) or 0)
-                * scale_to_pool,
+                float(pilot_gpu_metrics.get("gpu_fp64_evaluations", 0) or 0) * scale_to_pool,
             )
             scan_seconds = float(pilot_gpu_metrics.get("gpu_seconds", 0.0) or 0.0) * scale_to_pool
             d2h_seconds = (
@@ -2060,9 +2054,7 @@ def calibrate_bandwidth(
                 * scale_to_pool
             )
             cpu_rescanned_count = int(pilot_gpu_metrics.get("gpu_cpu_rescanned_count", 0) or 0)
-        scan_time_per_pair = (
-            scan_seconds / scan_pairs if scan_seconds > 0.0 else 1.0e-9
-        )
+        scan_time_per_pair = scan_seconds / scan_pairs if scan_seconds > 0.0 else 1.0e-9
         verification_time_per_candidate = (
             cpu_verification_seconds / max(1, cpu_rescanned_count)
             if cpu_verification_seconds > 0.0
@@ -2076,29 +2068,20 @@ def calibrate_bandwidth(
             numeric_supports = [float(value) for value in supports if value is not None]
             candidate_count = max(numeric_supports, default=0.0) * row_count
             candidate_verification = candidate_count * verification_time_per_candidate
-            normalization = (
-                sum(numeric_supports)
-                * row_count
-                * _C_BATCH_NORMALIZATION_COST
-            )
+            normalization = sum(numeric_supports) * row_count * _C_BATCH_NORMALIZATION_COST
             scan = scan_pairs * scan_time_per_pair
             if d2h_seconds > 0.0:
                 scan += d2h_seconds
             # The C-by-N numerator and the bounded CSR candidate output are
             # deliberately part of the model, so grouping is not based only
             # on a support-size ratio.
-            memory_bytes = (
-                16.0 * len(batch) * row_count
-                + 32.0 * max(numeric_supports, default=0.0) * min(row_count, width)
-            )
+            memory_bytes = 16.0 * len(batch) * row_count + 32.0 * max(
+                numeric_supports, default=0.0
+            ) * min(row_count, width)
             memory_seconds = memory_bytes / _C_BATCH_MEMORY_BANDWIDTH_BYTES_PER_SECOND
             checkpoint_seconds = _C_BATCH_CHECKPOINT_COST_SECONDS
             return (
-                scan
-                + candidate_verification
-                + normalization
-                + memory_seconds
-                + checkpoint_seconds
+                scan + candidate_verification + normalization + memory_seconds + checkpoint_seconds
             )
 
         def workspace_admissible(batch: Sequence[float]) -> bool:
@@ -2165,9 +2148,7 @@ def calibrate_bandwidth(
                     "c_values": list(batch),
                     "predicted_support": [predicted_support.get(value) for value in batch],
                     "estimated_cost": shared_cost if math.isfinite(shared_cost) else None,
-                    "singleton_cost": (
-                        singleton_cost if math.isfinite(singleton_cost) else None
-                    ),
+                    "singleton_cost": (singleton_cost if math.isfinite(singleton_cost) else None),
                     "projected_savings": projected_savings,
                     "choice": "shared" if len(batch) > 1 else "singleton",
                     "pilot_seconds": pilot_seconds,
@@ -2202,9 +2183,7 @@ def calibrate_bandwidth(
         ) + sum(max(0, len(batch) - 1) for batch in batches)
         operational_metrics["c_batch_projected_savings"] = operational_metrics.get(
             "c_batch_projected_savings", 0.0
-        ) + sum(
-            float(record["projected_savings"] or 0.0) for record in decision_records
-        )
+        ) + sum(float(record["projected_savings"] or 0.0) for record in decision_records)
         logger.info(
             "Bandwidth calibration c batching: version=%s, k=%d, batch_size=%d, c_count=%d, "
             "c_batches=%d, estimated_batch_workspace_bytes=%d, max_calibration_work_bytes=%d, "
@@ -2234,11 +2213,7 @@ def calibrate_bandwidth(
         return batches
 
     for candidate_k in domain_k:
-        completed_for_k = {
-            attempt.c
-            for attempt in attempts
-            if attempt.k == candidate_k
-        }
+        completed_for_k = {attempt.c for attempt in attempts if attempt.k == candidate_k}
         pending_for_k = tuple(
             float(candidate_c)
             for candidate_c in domain_c
@@ -2399,9 +2374,7 @@ def calibrate_bandwidth(
                                 == KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
                                 else None
                             ),
-                            knn_support_row_ids=(
-                                _pool_row_ids(pool) if frozen.c == 1.0 else None
-                            ),
+                            knn_support_row_ids=(_pool_row_ids(pool) if frozen.c == 1.0 else None),
                             knn_effective_radii=(
                                 frozen.radii
                                 if frozen.c == 1.0
@@ -2455,18 +2428,12 @@ def calibrate_bandwidth(
                         gpu_tile_size=selected_settings.gpu_tile_size,
                         max_gpu_support_bytes=selected_settings.max_gpu_support_bytes,
                         kernel_bandwidth_rule=selected_settings.kernel_bandwidth_rule,
-                        knn_support=(
-                            neighbours
-                            if use_knn_prefix_support
-                            else None
-                        ),
+                        knn_support=(neighbours if use_knn_prefix_support else None),
                         knn_support_row_ids=(
                             _pool_row_ids(pool) if use_knn_prefix_support else None
                         ),
                         knn_effective_radii=(
-                            frozen_batch[0].radii
-                            if use_knn_prefix_support
-                            else None
+                            frozen_batch[0].radii if use_knn_prefix_support else None
                         ),
                         knn_floor=(
                             _reference_measure_radius_floor(pool)
@@ -2474,29 +2441,22 @@ def calibrate_bandwidth(
                             else None
                         ),
                         expected_knn_representation_fingerprint=(
-                            pool.representation_fingerprint
-                            if use_knn_prefix_support
-                            else None
+                            pool.representation_fingerprint if use_knn_prefix_support else None
                         ),
                     )
                 operational_metrics["loo_seconds"] += max(0.0, time.perf_counter() - loo_started)
                 operational_metrics["loo_pair_count"] += len(c_batch)
-                active_support_metrics = operational_metrics.get(
-                    "loo_active_support_metrics", {}
-                )
+                active_support_metrics = operational_metrics.get("loo_active_support_metrics", {})
                 if not isinstance(active_support_metrics, Mapping):
                     active_support_metrics = {}
                 operational_metrics["loo_provider_identity"] = active_support_metrics.get(
                     "loo_provider_identity",
                     active_support_metrics.get("support_provider"),
                 )
-                operational_metrics["loo_provider_reuse_reason"] = (
-                    active_support_metrics.get("loo_provider_reuse_reason")
-                    or active_support_metrics.get("knn_support_reuse_reason")
-                )
-                actual_gpu_pairs = int(
-                    active_support_metrics.get("gpu_fp64_evaluations", 0) or 0
-                )
+                operational_metrics["loo_provider_reuse_reason"] = active_support_metrics.get(
+                    "loo_provider_reuse_reason"
+                ) or active_support_metrics.get("knn_support_reuse_reason")
+                actual_gpu_pairs = int(active_support_metrics.get("gpu_fp64_evaluations", 0) or 0)
                 actual_d2h_bytes = int(active_support_metrics.get("gpu_d2h_bytes", 0) or 0)
                 independent_gpu_pairs = len(c_batch) * pool.descriptors.shape[0] ** 2
                 independent_d2h_bytes = independent_gpu_pairs * np.dtype(np.float64).itemsize
@@ -2524,57 +2484,41 @@ def calibrate_bandwidth(
                             )
                         ),
                         "conservative_candidate_max": list(
-                            operational_metrics.get(
-                                "conservative_candidate_max_per_candidate", []
-                            )
+                            operational_metrics.get("conservative_candidate_max_per_candidate", [])
                         ),
-                        "gpu_fp64_evaluations": int(
-                            actual_gpu_pairs
-                        ),
+                        "gpu_fp64_evaluations": int(actual_gpu_pairs),
                         "gpu_launch_count": int(
                             active_support_metrics.get("gpu_launch_count", 0) or 0
                         ),
                         "gpu_d2h_transfer_count": int(
                             active_support_metrics.get("gpu_d2h_transfer_count", 0) or 0
                         ),
-                        "gpu_d2h_bytes": int(
-                            actual_d2h_bytes
-                        ),
+                        "gpu_d2h_bytes": int(actual_d2h_bytes),
                         "gpu_full_tile_d2h_bytes": int(
                             active_support_metrics.get("gpu_full_tile_d2h_bytes", 0) or 0
                         ),
                         "gpu_compact_candidate_d2h_bytes": int(
-                            active_support_metrics.get("gpu_compact_candidate_d2h_bytes", 0)
-                            or 0
+                            active_support_metrics.get("gpu_compact_candidate_d2h_bytes", 0) or 0
                         ),
                         "gpu_screening_seconds": float(
                             active_support_metrics.get("gpu_screening_seconds", 0.0) or 0.0
                         ),
                         "gpu_candidate_compaction_seconds": float(
-                            active_support_metrics.get(
-                                "gpu_candidate_compaction_seconds", 0.0
-                            )
+                            active_support_metrics.get("gpu_candidate_compaction_seconds", 0.0)
                             or 0.0
                         ),
                         "gpu_synchronization_seconds": float(
-                            active_support_metrics.get("gpu_synchronization_seconds", 0.0)
-                            or 0.0
+                            active_support_metrics.get("gpu_synchronization_seconds", 0.0) or 0.0
                         ),
                         "gpu_conservative_candidate_count": int(
-                            active_support_metrics.get(
-                                "gpu_conservative_candidate_count", 0
-                            )
-                            or 0
+                            active_support_metrics.get("gpu_conservative_candidate_count", 0) or 0
                         ),
                         "gpu_conservative_candidate_density": float(
-                            active_support_metrics.get(
-                                "gpu_conservative_candidate_density", 0.0
-                            )
+                            active_support_metrics.get("gpu_conservative_candidate_density", 0.0)
                             or 0.0
                         ),
                         "gpu_cpu_verification_seconds": float(
-                            active_support_metrics.get("gpu_cpu_verification_seconds", 0.0)
-                            or 0.0
+                            active_support_metrics.get("gpu_cpu_verification_seconds", 0.0) or 0.0
                         ),
                     }
                 )
@@ -2833,9 +2777,7 @@ def calibrate_bandwidth(
         operational_metrics["knn_bitwise_distinct_locations"] = radius_diagnostics[
             "distinct_locations"
         ]
-        operational_metrics["knn_exact_duplicate_rows"] = radius_diagnostics[
-            "exact_duplicate_rows"
-        ]
+        operational_metrics["knn_exact_duplicate_rows"] = radius_diagnostics["exact_duplicate_rows"]
         logger.info(
             "Entropy kNN radius diagnostics: k=%d, c=%.17g, N=%d, d'=%d, Q=%d, "
             "exact_duplicate_rows=%d, raw_below_floor=%d/%d, effective_changed=%d, "
@@ -2856,8 +2798,7 @@ def calibrate_bandwidth(
         isinstance(selected_neighbours, ExactNeighbourResult)
         and (
             selected_bandwidths.c != 1.0
-            or selected_bandwidths.kernel_bandwidth_rule
-            != KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
+            or selected_bandwidths.kernel_bandwidth_rule != KERNEL_BANDWIDTH_RULE_SYMMETRIC_MAX
         )
     ):
         selected_neighbours = None

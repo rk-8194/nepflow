@@ -1426,9 +1426,7 @@ def _build_prefix_coverage_manifest(
         if selected_count == 0:
             expected_uncovered_kl = 0.0
         else:
-            expected_uncovered_kl = uncovered_mass_value * math.log1p(
-                selected_count / beta_value
-            )
+            expected_uncovered_kl = uncovered_mass_value * math.log1p(selected_count / beta_value)
         covered_kl = float(kl_total) - expected_uncovered_kl
         if not math.isfinite(covered_kl):
             raise ValueError("prefix coverage signed covered KL is not finite")
@@ -1662,8 +1660,12 @@ def validate_prefix_coverage_manifest(
             if item.get("selected_count") != anchor.get("selected_count"):
                 raise ValueError("prefix coverage anchor selected_count is inconsistent")
             for name in ("cross_entropy", "forward_kl"):
-                if item.get(name) is None or anchor.get(name) is None or not math.isclose(
-                    float(item[name]), float(anchor[name]), rel_tol=0.0, abs_tol=tolerance
+                if (
+                    item.get(name) is None
+                    or anchor.get(name) is None
+                    or not math.isclose(
+                        float(item[name]), float(anchor[name]), rel_tol=0.0, abs_tol=tolerance
+                    )
                 ):
                     raise ValueError("prefix coverage anchor metrics are inconsistent")
         if anchor.get("selected_count") != len(anchors):
@@ -1912,9 +1914,7 @@ def calibration_manifest(calibration: BandwidthCalibrationResult) -> dict[str, A
         "backend_fingerprint": calibration.backend_fingerprint,
         "metric": calibration.selected.metric,
         "kernel_bandwidth_rule": calibration.kernel_bandwidth_rule,
-        "kernel_bandwidth_rule_version": (
-            calibration.selected.kernel_bandwidth_rule_version
-        ),
+        "kernel_bandwidth_rule_version": (calibration.selected.kernel_bandwidth_rule_version),
     }
     return manifest
 
@@ -2076,9 +2076,7 @@ def _graph_from_manifest(value: Mapping[str, Any]) -> GraphDiagnostics:
             if value.get("kernel_operator_fingerprint") is None
             else str(value["kernel_operator_fingerprint"])
         ),
-        contribution_spool_bytes=(
-            nullable_nonnegative_integer("contribution_spool_bytes")
-        ),
+        contribution_spool_bytes=(nullable_nonnegative_integer("contribution_spool_bytes")),
         candidate_storage=candidate_storage,
         candidate_storage_path=candidate_storage_path,
         candidate_resident_bytes=nonnegative_integer("candidate_resident_bytes", default=0),
@@ -2385,9 +2383,7 @@ def _coverage_cpu_tiled(
                 try:
                     with np.errstate(over="raise", invalid="raise"):
                         delta = query[:, None, :] - reference[None, :, :]
-                        tile_distances = np.sqrt(
-                            np.sum(delta * delta, axis=2, dtype=np.float64)
-                        )
+                        tile_distances = np.sqrt(np.sum(delta * delta, axis=2, dtype=np.float64))
                 except FloatingPointError as exc:
                     raise ValueError(
                         "exact CPU coverage distance overflowed or became invalid"
@@ -2397,10 +2393,7 @@ def _coverage_cpu_tiled(
             best = np.minimum(best, np.min(tile_distances, axis=1))
         distances[query_start:query_stop] = best
         now = time.perf_counter()
-        if (
-            query_stop == total_rows
-            or now - last_log >= _COVERAGE_PROGRESS_INTERVAL_SECONDS
-        ):
+        if query_stop == total_rows or now - last_log >= _COVERAGE_PROGRESS_INTERVAL_SECONDS:
             _coverage_log_progress(
                 backend="cpu_tiled",
                 completed=query_stop,
@@ -2462,9 +2455,7 @@ def _coverage_gpu_tiled(
     # all workers can acquire their tile leases at the same time.
     concurrent_device_count = max(1, min(len(devices), int(source_indices.size)))
     host_planning_limit = (
-        None
-        if host_limit is None
-        else max(0, int(host_limit) // concurrent_device_count)
+        None if host_limit is None else max(0, int(host_limit) // concurrent_device_count)
     )
     for device in devices:
         try:
@@ -2526,9 +2517,7 @@ def _coverage_gpu_tiled(
         pool_metrics["peak_pool_reserved_bytes"] = max(
             pool_metrics["peak_pool_reserved_bytes"], pool_reserved
         )
-        pool_metrics["peak_pool_used_bytes"] = max(
-            pool_metrics["peak_pool_used_bytes"], pool_used
-        )
+        pool_metrics["peak_pool_used_bytes"] = max(pool_metrics["peak_pool_used_bytes"], pool_used)
         return max(0, initial_free - int(free_bytes), int(pool_reserved))
 
     def run_device(
@@ -2571,9 +2560,7 @@ def _coverage_gpu_tiled(
                 ):
                     try:
                         with cp.cuda.Device(device):
-                            gpu_query = cp.asarray(
-                                query, dtype=getattr(cp, "float64", np.float64)
-                            )
+                            gpu_query = cp.asarray(query, dtype=getattr(cp, "float64", np.float64))
                             gpu_reference = cp.asarray(
                                 references, dtype=getattr(cp, "float64", np.float64)
                             )
@@ -2619,9 +2606,7 @@ def _coverage_gpu_tiled(
                         raise GPUCertificationError(
                             f"coverage GPU distance evaluation failed on device {device}: {exc}"
                         ) from exc
-                device_gpu_screening_seconds += max(
-                    0.0, time.perf_counter() - screening_started
-                )
+                device_gpu_screening_seconds += max(0.0, time.perf_counter() - screening_started)
                 device_pair_count += int(query.shape[0] * references.shape[0])
             if gpu_best_reported is None or gpu_best_positions is None:  # pragma: no cover
                 raise GPUCertificationError(
@@ -2630,9 +2615,7 @@ def _coverage_gpu_tiled(
             seed_transfer_started = time.perf_counter()
             try:
                 with cp.cuda.Device(device):
-                    seed_positions = np.asarray(
-                        cp.asnumpy(gpu_best_positions), dtype=np.int64
-                    )
+                    seed_positions = np.asarray(cp.asnumpy(gpu_best_positions), dtype=np.int64)
                     seed_reported_finite = np.asarray(
                         cp.asnumpy(cp.isfinite(gpu_best_reported)), dtype=bool
                     )
@@ -2688,9 +2671,7 @@ def _coverage_gpu_tiled(
                 ):
                     try:
                         with cp.cuda.Device(device):
-                            gpu_query = cp.asarray(
-                                query, dtype=getattr(cp, "float64", np.float64)
-                            )
+                            gpu_query = cp.asarray(query, dtype=getattr(cp, "float64", np.float64))
                             gpu_reference = cp.asarray(
                                 references, dtype=getattr(cp, "float64", np.float64)
                             )
@@ -2733,9 +2714,7 @@ def _coverage_gpu_tiled(
                         raise GPUCertificationError(
                             f"coverage GPU candidate compaction failed on device {device}: {exc}"
                         ) from exc
-                device_gpu_screening_seconds += max(
-                    0.0, time.perf_counter() - screening_started
-                )
+                device_gpu_screening_seconds += max(0.0, time.perf_counter() - screening_started)
                 device_pair_count += int(query.shape[0] * references.shape[0])
                 device_candidate_transfer_count += int(candidate_flat.size)
                 if candidate_flat.size:
@@ -2746,9 +2725,7 @@ def _coverage_gpu_tiled(
                         query_offset = int(query_offset)
                         positions = candidate_reference[candidate_query == query_offset]
                         seed_position = int(seed_positions[query_offset])
-                        positions = np.unique(
-                            positions[(positions + tile_start) != seed_position]
-                        )
+                        positions = np.unique(positions[(positions + tile_start) != seed_position])
                         if positions.size == 0:
                             continue
                         refinement_started = time.perf_counter()
@@ -2758,9 +2735,7 @@ def _coverage_gpu_tiled(
                         device_cpu_refinement_seconds += max(
                             0.0, time.perf_counter() - refinement_started
                         )
-                        best[query_offset] = min(
-                            best[query_offset], float(np.min(canonical))
-                        )
+                        best[query_offset] = min(best[query_offset], float(np.min(canonical)))
                         device_cpu_refined_count += int(positions.size)
             device_distances[query_start:query_stop] = best
             _coverage_log_progress(
@@ -2845,8 +2820,7 @@ def _coverage_gpu_tiled(
         int(item["cpu_seed_batch_count"]) for item in per_device_metrics.values()
     )
     seed_seconds = sum(
-        float(item["cpu_seed_certification_seconds"])
-        for item in per_device_metrics.values()
+        float(item["cpu_seed_certification_seconds"]) for item in per_device_metrics.values()
     )
     if operational_metrics is not None:
         operational_metrics.update(
@@ -2950,9 +2924,7 @@ def nearest_selected_atomic_distances(
     if normalized_backend == "exact_cpu":
         normalized_backend = "cpu"
     if normalized_backend not in {"cpu", "cpu_oracle", "exact_tiled_gpu"}:
-        raise ValueError(
-            "coverage backend must be 'cpu', 'cpu_oracle', or 'exact_tiled_gpu'"
-        )
+        raise ValueError("coverage backend must be 'cpu', 'cpu_oracle', or 'exact_tiled_gpu'")
     source_indices = _coverage_source_indices(pool, selected_candidate_ids)
     total_rows, dimension = descriptors.shape
     pair_work = int(total_rows) * int(source_indices.size)
@@ -2984,7 +2956,9 @@ def nearest_selected_atomic_distances(
         if effective_backend == "exact_tiled_gpu"
         else "cpu",
         min(int(chunk_size), total_rows),
-        int(gpu_tile_size) if effective_backend == "exact_tiled_gpu" else min(256, source_indices.size),
+        int(gpu_tile_size)
+        if effective_backend == "exact_tiled_gpu"
+        else min(256, source_indices.size),
         pair_work,
     )
     runtime_budget = resource_budget or build_resource_budget()
@@ -3043,8 +3017,7 @@ def nearest_selected_atomic_distances(
         started=started,
     )
     logger.info(
-        "Exact coverage completed: backend=%s, N=%d, S=%d, elapsed=%.3fs, "
-        "throughput=%.1f rows/s",
+        "Exact coverage completed: backend=%s, N=%d, S=%d, elapsed=%.3fs, throughput=%.1f rows/s",
         effective_backend,
         total_rows,
         source_indices.size,
@@ -3223,9 +3196,7 @@ def build_entropy_diagnostics(
         entropy_result.selected_candidate_ids,
         chunk_size=chunk_size,
         backend=(
-            kernel_support_execution
-            if kernel_support_execution is not None
-            else coverage_backend
+            kernel_support_execution if kernel_support_execution is not None else coverage_backend
         ),
         gpu_device=gpu_device,
         gpu_devices=gpu_devices,

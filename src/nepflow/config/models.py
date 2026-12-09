@@ -1,8 +1,8 @@
 """Immutable typed models for the project configuration schema."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
-import math
 from pathlib import Path
 from typing import Any
 

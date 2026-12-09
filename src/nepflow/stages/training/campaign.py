@@ -496,9 +496,7 @@ class TrainingCampaign:
                     execution_config=payload.get("execution_config"),
                     execution_generation=int(payload.get("execution_generation", 1)),
                     generation_offset=int(payload.get("generation_offset", 0)),
-                    segment_target_generations=int(
-                        payload.get("segment_target_generations", 0)
-                    ),
+                    segment_target_generations=int(payload.get("segment_target_generations", 0)),
                     checkpoint_generation=(
                         None
                         if payload.get("checkpoint_generation") is None
@@ -536,7 +534,7 @@ class TrainingCampaign:
         self._inputs[model_run_id] = training_input
         existing = self._candidate_payloads().get(model_run_id)
         if existing is not None:
-            return self._existing_candidate(existing, identity)
+            return self._existing_candidate(existing, identity, training_input)
 
         run_directory = Path(training_input.working_directory).resolve()
         self._materialize_training_input(run_directory, training_input, identity.nep_in_sha256)
@@ -578,7 +576,12 @@ class TrainingCampaign:
                 f"Training input dataset identity does not match StateStore: {self.dataset_id}"
             )
 
-    def _existing_candidate(self, payload: Mapping[str, Any], identity: Any) -> TrainingCandidate:
+    def _existing_candidate(
+        self,
+        payload: Mapping[str, Any],
+        identity: Any,
+        training_input: TrainingInput,
+    ) -> TrainingCandidate:
         model_run_id = str(identity.model_run_id)
         if payload.get("nep_in_sha256") != identity.nep_in_sha256:
             raise StateError(f"Candidate identity conflict: {model_run_id}")
@@ -856,9 +859,7 @@ class TrainingCampaign:
             failure_reason=None,
         )
 
-    def _latest_verified_checkpoint(
-        self, candidate: TrainingCandidate
-    ) -> TrainingAttempt | None:
+    def _latest_verified_checkpoint(self, candidate: TrainingCandidate) -> TrainingAttempt | None:
         """Return the latest committed checkpoint in the current execution generation."""
 
         for attempt in reversed(self.attempts(candidate.model_run_id)):
@@ -897,9 +898,7 @@ class TrainingCampaign:
         source = self._latest_verified_checkpoint(candidate)
         target_generations = candidate.target_generations
         generation_offset = candidate.committed_generations
-        segment_target = (
-            target_generations - generation_offset if target_generations > 0 else 0
-        )
+        segment_target = target_generations - generation_offset if target_generations > 0 else 0
         if target_generations > 0 and segment_target <= 0:
             raise StateError(
                 f"Candidate {candidate.model_run_id} has no remaining generation budget"
@@ -930,18 +929,14 @@ class TrainingCampaign:
                 else f"{candidate.model_run_id}:attempt:{number}:generation:{generation}"
             )
             job_suffix = (
-                f"-a{number:04d}"
-                if generation == 1
-                else f"-g{generation:04d}-a{number:04d}"
+                f"-a{number:04d}" if generation == 1 else f"-g{generation:04d}-a{number:04d}"
             )
             attempt = TrainingAttempt(
                 attempt_id=attempt_id,
                 model_run_id=candidate.model_run_id,
                 attempt_number=number,
                 status="submitting",
-                job_name=(
-                    f"nepflow-{self.campaign_id}-{candidate.model_run_id[-12:]}{job_suffix}"
-                ),
+                job_name=(f"nepflow-{self.campaign_id}-{candidate.model_run_id[-12:]}{job_suffix}"),
                 execution_generation=generation,
                 generation_offset=generation_offset,
                 segment_target_generations=segment_target,
@@ -1043,9 +1038,7 @@ class TrainingCampaign:
             "committed_generations": candidate.target_generations,
             "final_segment_generation_offset": attempt.generation_offset,
             "final_segment_target_generations": attempt.segment_target_generations,
-            "final_segment_observed_generations": attempt.progress.get(
-                "segment_generation"
-            )
+            "final_segment_observed_generations": attempt.progress.get("segment_generation")
             if isinstance(attempt.progress, Mapping)
             else None,
             "restart_source_attempt_id": attempt.restart_source_attempt_id,
@@ -1301,13 +1294,11 @@ class TrainingCampaign:
                 or marker.get("attempt_number") != attempt.attempt_number
                 or marker.get("execution_generation") != attempt.execution_generation
                 or marker.get("generation_offset") != attempt.generation_offset
-                or marker.get("segment_target_generations")
-                != attempt.segment_target_generations
+                or marker.get("segment_target_generations") != attempt.segment_target_generations
                 or completion.process_exit_code != 0
             ):
                 raise StateError(
-                    "Backend completion evidence does not belong to the active training "
-                    "attempt"
+                    "Backend completion evidence does not belong to the active training attempt"
                 )
             if candidate.target_generations > 0:
                 if completion.segment_target_generations != attempt.segment_target_generations:

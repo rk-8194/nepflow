@@ -27,9 +27,7 @@ def _resolved_inside(path: Path, root: Path, *, field: str, error_type: type[Exc
         resolved = path.resolve(strict=False)
         resolved.relative_to(root)
     except (OSError, ValueError) as exc:
-        raise error_type(
-            f"{field} must resolve inside project root {root}: {path}"
-        ) from exc
+        raise error_type(f"{field} must resolve inside project root {root}: {path}") from exc
     return resolved
 
 

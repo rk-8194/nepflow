@@ -28,8 +28,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         command = json.loads(args.gpumd_command_json)
-        if not isinstance(command, list) or not command or not all(
-            isinstance(token, str) and token.strip() for token in command
+        if (
+            not isinstance(command, list)
+            or not command
+            or not all(isinstance(token, str) and token.strip() for token in command)
         ):
             raise ValueError("GPUMD command must be a nonempty string array")
         job = _load_materialized_job(args.job_working_directory)

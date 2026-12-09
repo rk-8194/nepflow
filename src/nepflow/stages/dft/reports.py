@@ -14,8 +14,8 @@ from nepflow.dft.vasp.outputs import parse_performance_evidence
 from nepflow.dft.vasp.resource_memory import (
     VaspMemoryObservation,
     append_vasp_memory,
-    estimate_n_electrons,
     estimate_kpoints_irr,
+    estimate_n_electrons,
     read_incar_resource_parameters,
     resolve_memory_path,
 )
@@ -165,7 +165,9 @@ class DftPerformanceRecorder:
         except OSError:
             return None
 
-    def _append_memory_observation(self, record: DftExecutionRecord, evidence: Any, *, oom: int) -> None:
+    def _append_memory_observation(
+        self, record: DftExecutionRecord, evidence: Any, *, oom: int
+    ) -> None:
         if self.memory_path is None:
             return
         try:
@@ -219,7 +221,10 @@ class DftPerformanceRecorder:
             "dft_attempt",
             record.attempt_id,
             "legacy_memory_append_failed",
-            {"error": str(exc), "path": None if self.memory_path is None else str(self.memory_path)},
+            {
+                "error": str(exc),
+                "path": None if self.memory_path is None else str(self.memory_path),
+            },
         )
 
     def _record(

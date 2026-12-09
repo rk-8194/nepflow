@@ -971,9 +971,7 @@ class InformationEntropySelectionAlgorithm:
                 calibration.selected,
                 request.representations,
                 reports_dir,
-                calibration_fingerprint=str(
-                    getattr(calibration, "calibration_fingerprint", "")
-                ),
+                calibration_fingerprint=str(getattr(calibration, "calibration_fingerprint", "")),
             )
         remaining_budget = runtime_budget.remaining_managed_budget
         if remaining_budget is None:
@@ -1011,9 +1009,7 @@ class InformationEntropySelectionAlgorithm:
             gpu_devices=bandwidth_settings.gpu_devices,
             gpu_tile_size=bandwidth_settings.gpu_tile_size,
             max_gpu_support_bytes=bandwidth_settings.max_gpu_support_bytes,
-            knn_support=calibration.selected_neighbours
-            if calibration.selected.c == 1.0
-            else None,
+            knn_support=calibration.selected_neighbours if calibration.selected.c == 1.0 else None,
             knn_support_row_ids=(
                 _pool_row_ids(pool)
                 if calibration.selected.c == 1.0 and calibration.selected_neighbours is not None

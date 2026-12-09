@@ -180,9 +180,7 @@ class StateStore(
         if expected_previous_root is not None:
             expected = Path(expected_previous_root).resolve()
             if stored_root and Path(str(stored_root)).resolve() != expected:
-                raise StateError(
-                    f"Project {project_id!r} root changed unexpectedly: {stored_root}"
-                )
+                raise StateError(f"Project {project_id!r} root changed unexpectedly: {stored_root}")
         return self.upsert_project(
             project_id,
             name=str(existing.get("name") or project_id),

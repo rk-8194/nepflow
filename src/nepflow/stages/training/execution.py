@@ -190,18 +190,18 @@ class TrainingExecution:
             + "success_marker="
             + shlex.quote(success_marker)
             + "\n"
-            + "rm -f -- \"$success_marker\"\n"
-            + "success_marker_tmp=\"${success_marker}.tmp.$$\"\n"
+            + 'rm -f -- "$success_marker"\n'
+            + 'success_marker_tmp="${success_marker}.tmp.$$"\n'
             + "trap 'rm -f -- \"$success_marker_tmp\"' EXIT\n"
             + " ".join(shlex.quote(os.path.expandvars(str(part))) for part in command)
             + "\n"
             + "completion_timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n"
             + "printf '%s%s%s\\n' "
             + shlex.quote(marker_prefix + '"')
-            + " \"$completion_timestamp\" "
+            + ' "$completion_timestamp" '
             + shlex.quote('"' + marker_suffix)
-            + " > \"$success_marker_tmp\"\n"
-            + "mv -f -- \"$success_marker_tmp\" \"$success_marker\"\n"
+            + ' > "$success_marker_tmp"\n'
+            + 'mv -f -- "$success_marker_tmp" "$success_marker"\n'
         )
         return render_shell_script(body, site_prologue=self.site_prologue)
 
@@ -247,9 +247,7 @@ class TrainingExecution:
                 ),
                 "attempt_nep_in_sha256": attempt_input_sha256,
                 "attempt_local_nep_in_sha256": attempt_input_sha256,
-                "restart_source_attempt_id": getattr(
-                    attempt, "restart_source_attempt_id", None
-                ),
+                "restart_source_attempt_id": getattr(attempt, "restart_source_attempt_id", None),
                 "checkpoint_metadata": getattr(attempt, "checkpoint_metadata", None),
                 "restart_checkpoint_sha256": (
                     getattr(attempt, "checkpoint_metadata", {}).get("restart_sha256")

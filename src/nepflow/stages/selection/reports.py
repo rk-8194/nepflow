@@ -477,9 +477,7 @@ def _validated_entropy_convergence_series(
             raise PresentationError(f"{path}.selected_count must be positive")
         if "cross_entropy" not in item or item["cross_entropy"] is None:
             raise PresentationError(f"{path}.cross_entropy is required")
-        cross_entropy = _finite_convergence_value(
-            item["cross_entropy"], f"{path}.cross_entropy"
-        )
+        cross_entropy = _finite_convergence_value(item["cross_entropy"], f"{path}.cross_entropy")
         forward_kl_value = item.get("forward_kl")
         if forward_kl_value is None:
             if forward_present is True:
@@ -493,13 +491,9 @@ def _validated_entropy_convergence_series(
                     f"{path}.forward_kl is present while another history entry omits it"
                 )
             forward_present = True
-            forward_kl = _finite_convergence_value(
-                forward_kl_value, f"{path}.forward_kl"
-            )
+            forward_kl = _finite_convergence_value(forward_kl_value, f"{path}.forward_kl")
             if forward_kl < -tolerance:
-                raise PresentationError(
-                    f"{path}.forward_kl is materially negative"
-                )
+                raise PresentationError(f"{path}.forward_kl is materially negative")
         normalized = {
             "candidate_id": candidate_id,
             "iteration": iteration,
@@ -511,9 +505,7 @@ def _validated_entropy_convergence_series(
             if greedy_phase:
                 raise PresentationError("selection_history anchors must precede greedy entries")
             if iteration != 0:
-                raise PresentationError(
-                    f"{path}.acquisition_iteration must be zero for an anchor"
-                )
+                raise PresentationError(f"{path}.acquisition_iteration must be zero for an anchor")
             anchors.append(normalized)
         else:
             greedy_phase = True
@@ -588,11 +580,7 @@ def _validated_entropy_convergence_series(
     points = ([anchors[0]] if anchors else []) + greedy
     iterations = ([0] if anchors else []) + [item["iteration"] for item in greedy]
     cross_entropy = [item["cross_entropy"] for item in points]
-    forward_kl = (
-        None
-        if not forward_present
-        else [item["forward_kl"] for item in points]
-    )
+    forward_kl = None if not forward_present else [item["forward_kl"] for item in points]
     return (
         np.asarray(iterations, dtype=np.int64),
         np.asarray(cross_entropy, dtype=np.float64),
@@ -1265,7 +1253,9 @@ def _early_bandwidth_identity(
 ) -> dict[str, Any]:
     matrix = _readonly_array(candidate_descriptors, ndim=2, name="candidate descriptors")
     if matrix.shape[0] != len(pool.candidate_ids):
-        raise PresentationError("candidate descriptors must follow the entropy-pool candidate order")
+        raise PresentationError(
+            "candidate descriptors must follow the entropy-pool candidate order"
+        )
     if bandwidths.pool_fingerprint != pool.fingerprint:
         raise PresentationError("frozen bandwidths do not belong to the supplied entropy pool")
     if bandwidths.transform_fingerprint != pool.transform_fingerprint:
@@ -1697,13 +1687,9 @@ def _validate_diagnostics_manifest_shape(value: Mapping[str, Any]) -> None:
         "manifest.reference_measure",
         ("version", "config", "weights_fingerprint", "diagnostics"),
     )
-    _require_string_or_none(
-        reference_measure["version"], "manifest.reference_measure.version"
-    )
+    _require_string_or_none(reference_measure["version"], "manifest.reference_measure.version")
     _require_mapping(reference_measure["config"], "manifest.reference_measure.config")
-    _require_mapping(
-        reference_measure["diagnostics"], "manifest.reference_measure.diagnostics"
-    )
+    _require_mapping(reference_measure["diagnostics"], "manifest.reference_measure.diagnostics")
 
     bandwidth = _require_mapping(manifest["bandwidth"], "manifest.bandwidth")
     _require_keys(
@@ -1823,9 +1809,7 @@ def _validate_diagnostics_manifest_shape(value: Mapping[str, Any]) -> None:
     }
     for key in memory:
         if key not in expected_memory_keys:
-            raise _diagnostics_schema_error(
-                f"manifest.graph.memory.{key}", "unexpected field"
-            )
+            raise _diagnostics_schema_error(f"manifest.graph.memory.{key}", "unexpected field")
     for key in ("csr_array_bytes", "candidate_csr_array_bytes"):
         _require_nonnegative_integer(memory[key], f"manifest.graph.memory.{key}")
     for key in (

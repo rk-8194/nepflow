@@ -166,9 +166,12 @@ class MeltingInputs:
         if not isinstance(value, Mapping):
             raise ValidationError("melting_inputs must be an object")
         fields = {
-            "solid_reference_path", "solid_reference_sha256",
-            "liquid_reference_path", "liquid_reference_sha256",
-            "temperature_low_K", "temperature_high_K",
+            "solid_reference_path",
+            "solid_reference_sha256",
+            "liquid_reference_path",
+            "liquid_reference_sha256",
+            "temperature_low_K",
+            "temperature_high_K",
         }
         _strict_fields(value, fields, fields, "melting_inputs")
         return cls(
@@ -237,21 +240,29 @@ class PropertyTarget:
         for symbol, fraction in entries:
             if symbol not in _ELEMENTS or fraction <= 0.0:
                 raise ValidationError("composition contains an invalid element or fraction")
-        if not math.isclose(sum(fraction for _symbol, fraction in entries), 1.0, rel_tol=0.0, abs_tol=1.0e-8):
+        if not math.isclose(
+            sum(fraction for _symbol, fraction in entries), 1.0, rel_tol=0.0, abs_tol=1.0e-8
+        ):
             raise ValidationError("composition fractions must sum to one")
         object.__setattr__(self, "composition", tuple(sorted(entries)))
         object.__setattr__(self, "phase", _text(self.phase, "phase"))
         object.__setattr__(self, "structure_path", _relative_structure_path(self.structure_path))
-        object.__setattr__(self, "structure_sha256", _sha256(self.structure_sha256, "structure_sha256"))
+        object.__setattr__(
+            self, "structure_sha256", _sha256(self.structure_sha256, "structure_sha256")
+        )
         temperature = _finite(self.temperature_K, "temperature_K")
         if temperature < 0.0:
             raise ValidationError("temperature_K must be nonnegative")
         object.__setattr__(self, "temperature_K", temperature)
         object.__setattr__(self, "pressure_GPa", _finite(self.pressure_GPa, "pressure_GPa"))
-        object.__setattr__(self, "reference_value", _finite(self.reference_value, "reference_value"))
+        object.__setattr__(
+            self, "reference_value", _finite(self.reference_value, "reference_value")
+        )
         unit = _text(self.reference_unit, "reference_unit")
         if unit != _QUANTITY_UNITS[quantity]:
-            raise ValidationError(f"{quantity} requires reference_unit={_QUANTITY_UNITS[quantity]!r}")
+            raise ValidationError(
+                f"{quantity} requires reference_unit={_QUANTITY_UNITS[quantity]!r}"
+            )
         object.__setattr__(self, "reference_unit", unit)
         tolerance = _finite(self.tolerance, "tolerance")
         if tolerance <= 0.0:
@@ -309,10 +320,23 @@ class PropertyTarget:
         if not isinstance(value, Mapping):
             raise ValidationError("target must be an object")
         fields = {
-            "property_id", "quantity", "composition", "phase", "structure_path",
-            "structure_sha256", "temperature_K", "pressure_GPa", "reference_value",
-            "reference_unit", "tolerance", "weight", "family_id", "hard_gate",
-            "gate_max_abs", "provenance", "protocol",
+            "property_id",
+            "quantity",
+            "composition",
+            "phase",
+            "structure_path",
+            "structure_sha256",
+            "temperature_K",
+            "pressure_GPa",
+            "reference_value",
+            "reference_unit",
+            "tolerance",
+            "weight",
+            "family_id",
+            "hard_gate",
+            "gate_max_abs",
+            "provenance",
+            "protocol",
         }
         _strict_fields(value, fields, fields | {"melting_inputs"}, "target")
         if "melting_inputs" in value and value["quantity"] != "melting_temperature":
@@ -321,17 +345,27 @@ class PropertyTarget:
         if not isinstance(composition, Mapping):
             raise ValidationError("target.composition must be an object")
         return cls(
-            property_id=value["property_id"], quantity=value["quantity"],
-            composition=tuple(composition.items()), phase=value["phase"],
-            structure_path=value["structure_path"], structure_sha256=value["structure_sha256"],
-            temperature_K=value["temperature_K"], pressure_GPa=value["pressure_GPa"],
-            reference_value=value["reference_value"], reference_unit=value["reference_unit"],
-            tolerance=value["tolerance"], weight=value["weight"], family_id=value["family_id"],
-            hard_gate=value["hard_gate"], gate_max_abs=value["gate_max_abs"],
-            provenance=value["provenance"], protocol=PropertyProtocolSpec.from_mapping(value["protocol"]),
+            property_id=value["property_id"],
+            quantity=value["quantity"],
+            composition=tuple(composition.items()),
+            phase=value["phase"],
+            structure_path=value["structure_path"],
+            structure_sha256=value["structure_sha256"],
+            temperature_K=value["temperature_K"],
+            pressure_GPa=value["pressure_GPa"],
+            reference_value=value["reference_value"],
+            reference_unit=value["reference_unit"],
+            tolerance=value["tolerance"],
+            weight=value["weight"],
+            family_id=value["family_id"],
+            hard_gate=value["hard_gate"],
+            gate_max_abs=value["gate_max_abs"],
+            provenance=value["provenance"],
+            protocol=PropertyProtocolSpec.from_mapping(value["protocol"]),
             melting_inputs=(
                 MeltingInputs.from_mapping(value["melting_inputs"])
-                if "melting_inputs" in value else None
+                if "melting_inputs" in value
+                else None
             ),
         )
 
@@ -354,7 +388,9 @@ class PropertyTargetSet:
             raise ValidationError("targets must contain PropertyTarget values")
         if len({target.property_id for target in targets}) != len(targets):
             raise ValidationError("property target IDs must be unique")
-        object.__setattr__(self, "targets", tuple(sorted(targets, key=lambda target: target.property_id)))
+        object.__setattr__(
+            self, "targets", tuple(sorted(targets, key=lambda target: target.property_id))
+        )
         if not isinstance(self.family_weights, Mapping):
             raise ValidationError("family_weights must be an object")
         weights: dict[str, float] = {}
@@ -467,16 +503,30 @@ class PropertyObservation:
         if not isinstance(value, Mapping):
             raise ValidationError("property observation must be an object")
         required = {
-            "property_id", "quantity", "model_run_id", "scientific_job_run_id", "value",
-            "unit", "protocol_key", "protocol_sha256", "conditions", "source_sha256",
+            "property_id",
+            "quantity",
+            "model_run_id",
+            "scientific_job_run_id",
+            "value",
+            "unit",
+            "protocol_key",
+            "protocol_sha256",
+            "conditions",
+            "source_sha256",
         }
         _strict_fields(value, required, required | {"uncertainty"}, "property observation")
         return cls(
-            property_id=value["property_id"], quantity=value["quantity"],
-            model_run_id=value["model_run_id"], scientific_job_run_id=value["scientific_job_run_id"],
-            value=value["value"], unit=value["unit"], protocol_key=value["protocol_key"],
-            protocol_sha256=value["protocol_sha256"], conditions=value["conditions"],
-            source_sha256=value["source_sha256"], uncertainty=value.get("uncertainty"),
+            property_id=value["property_id"],
+            quantity=value["quantity"],
+            model_run_id=value["model_run_id"],
+            scientific_job_run_id=value["scientific_job_run_id"],
+            value=value["value"],
+            unit=value["unit"],
+            protocol_key=value["protocol_key"],
+            protocol_sha256=value["protocol_sha256"],
+            conditions=value["conditions"],
+            source_sha256=value["source_sha256"],
+            uncertainty=value.get("uncertainty"),
         )
 
 

@@ -17,8 +17,16 @@ from .models import JobDefinition, JobFileSpec, JobKey, JobParameterSpec
 
 _SCHEMA_VERSION = "nepflow.job_definition.v1"
 _TOP_LEVEL_FIELDS = {
-    "schema_version", "engine", "protocol", "version", "kind", "templates",
-    "resources", "inputs", "outputs", "parameters",
+    "schema_version",
+    "engine",
+    "protocol",
+    "version",
+    "kind",
+    "templates",
+    "resources",
+    "inputs",
+    "outputs",
+    "parameters",
 }
 _FILE_FIELDS = {"name", "relative_path", "required"}
 _PARAMETER_FIELDS = {"name", "kind", "required", "choices"}
@@ -47,9 +55,7 @@ def _parse_file_specs(value: object, field: str) -> tuple[JobFileSpec, ...]:
         unknown = set(item) - _FILE_FIELDS
         missing = {"name", "relative_path"} - set(item)
         if unknown:
-            raise ConfigurationError(
-                f"Unknown fields in {field}[{index}]: {sorted(unknown)!r}"
-            )
+            raise ConfigurationError(f"Unknown fields in {field}[{index}]: {sorted(unknown)!r}")
         if missing:
             raise ConfigurationError(f"Missing fields in {field}[{index}]: {sorted(missing)!r}")
         result.append(
@@ -70,13 +76,9 @@ def _parse_parameters(value: object) -> tuple[JobParameterSpec, ...]:
         unknown = set(item) - _PARAMETER_FIELDS
         missing = {"name", "kind"} - set(item)
         if unknown:
-            raise ConfigurationError(
-                f"Unknown fields in parameters[{index}]: {sorted(unknown)!r}"
-            )
+            raise ConfigurationError(f"Unknown fields in parameters[{index}]: {sorted(unknown)!r}")
         if missing:
-            raise ConfigurationError(
-                f"Missing fields in parameters[{index}]: {sorted(missing)!r}"
-            )
+            raise ConfigurationError(f"Missing fields in parameters[{index}]: {sorted(missing)!r}")
         choices = item.get("choices", [])
         if not isinstance(choices, list):
             raise ConfigurationError(f"parameters[{index}].choices must be an array")
@@ -84,8 +86,10 @@ def _parse_parameters(value: object) -> tuple[JobParameterSpec, ...]:
             raise ConfigurationError(f"parameters[{index}].choices must not be empty")
         result.append(
             JobParameterSpec(
-                name=item["name"], kind=item["kind"],
-                required=item.get("required", True), choices=tuple(choices),
+                name=item["name"],
+                kind=item["kind"],
+                required=item.get("required", True),
+                choices=tuple(choices),
             )
         )
     return tuple(result)
@@ -106,8 +110,12 @@ def _definition_payload(definition: JobDefinition) -> dict[str, Any]:
         "inputs": [file_payload(spec) for spec in definition.inputs],
         "outputs": [file_payload(spec) for spec in definition.outputs],
         "parameters": [
-            {"name": spec.name, "kind": spec.kind, "required": spec.required,
-             "choices": list(spec.choices)}
+            {
+                "name": spec.name,
+                "kind": spec.kind,
+                "required": spec.required,
+                "choices": list(spec.choices),
+            }
             for spec in definition.parameters
         ],
     }
@@ -166,7 +174,9 @@ class JobRegistry:
     def _protocol_bytes(self, key: JobKey) -> bytes:
         parts = (key.engine, key.protocol, key.version, "protocol.json")
         return self._read_resource(
-            self._root(), parts, f"{key.canonical}/protocol.json",
+            self._root(),
+            parts,
+            f"{key.canonical}/protocol.json",
             missing_error=ConfigurationError,
         )
 
@@ -185,11 +195,14 @@ class JobRegistry:
                 f"Unsupported job definition schema: {raw['schema_version']!r}"
             )
         if (raw["engine"], raw["protocol"], raw["version"]) != (
-            key.engine, key.protocol, key.version
+            key.engine,
+            key.protocol,
+            key.version,
         ):
             raise ArtifactError(f"Protocol identity collision for {key.canonical}")
         return JobDefinition(
-            key=key, kind=raw["kind"],
+            key=key,
+            kind=raw["kind"],
             templates=tuple(_as_list(raw["templates"], "templates")),
             resources=tuple(_as_list(raw["resources"], "resources")),
             inputs=_parse_file_specs(raw["inputs"], "inputs"),
@@ -202,7 +215,8 @@ class JobRegistry:
         root = self._root()
         resource_bytes = {
             path: self._read_resource(
-                root, (key.engine, key.protocol, key.version, *path.split("/")),
+                root,
+                (key.engine, key.protocol, key.version, *path.split("/")),
                 f"{key.canonical}/{path}",
             )
             for path in definition.resources

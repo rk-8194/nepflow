@@ -78,9 +78,7 @@ def _cgroup_memberships() -> list[tuple[str, str, frozenset[str]]]:
         if hierarchy == "0" and not controllers_text:
             memberships.append(("v2", relative_path or "/", frozenset()))
         else:
-            memberships.append(
-                ("v1", relative_path or "/", frozenset(controllers_text.split(",")))
-            )
+            memberships.append(("v1", relative_path or "/", frozenset(controllers_text.split(","))))
     return memberships
 
 

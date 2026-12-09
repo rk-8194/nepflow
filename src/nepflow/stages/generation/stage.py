@@ -459,9 +459,7 @@ class GenerationStage:
                     f"artifact path={candidate_path}"
                 )
             seen_physical_ids[structure_id] = (
-                is_magnetic
-                if previous_magnetic is None
-                else previous_magnetic and is_magnetic
+                is_magnetic if previous_magnetic is None else previous_magnetic and is_magnetic
             )
             candidate_ids.append(expected_candidate_id)
             candidate_structure_ids.append(structure_id)
@@ -764,7 +762,9 @@ class GenerationStage:
             request.project_dir,
             request.project_name,
             request.seeds_relative_path,
-            state_store=request.state_store if request.state_store is not None else self.state_store,
+            state_store=request.state_store
+            if request.state_store is not None
+            else self.state_store,
         )
 
     def _persist_structure_records(self, request: GenerationRequest, bases: list[Any]) -> None:
