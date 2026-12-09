@@ -262,6 +262,8 @@ class PropertyTarget:
         object.__setattr__(
             self, "reference_value", _finite(self.reference_value, "reference_value")
         )
+        if quantity == "melting_temperature" and self.reference_value <= 0.0:
+            raise ValidationError("melting-temperature references must be positive")
         unit = _text(self.reference_unit, "reference_unit")
         if unit != _QUANTITY_UNITS[quantity]:
             raise ValidationError(
@@ -290,8 +292,16 @@ class PropertyTarget:
         if not isinstance(self.protocol, PropertyProtocolSpec):
             raise ValidationError("protocol must be a PropertyProtocolSpec")
         if quantity == "melting_temperature":
-            if not isinstance(self.melting_inputs, MeltingInputs):
-                raise ValidationError("melting_temperature requires melting_inputs")
+            if self.protocol.key == "gpumd:two_phase_melting:v1":
+                if not isinstance(self.melting_inputs, MeltingInputs):
+                    raise ValidationError("legacy v1 melting requires melting_inputs")
+            elif self.protocol.key == "gpumd:two_phase_melting:v2":
+                if self.melting_inputs is not None:
+                    raise ValidationError(
+                        "automatic v2 melting does not accept supplied melting_inputs"
+                    )
+            else:
+                raise ValidationError("unsupported melting protocol")
         elif self.melting_inputs is not None:
             raise ValidationError("melting_inputs is only valid for melting_temperature")
 

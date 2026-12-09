@@ -237,7 +237,9 @@ class ValidationStage:
         if target_set is not None:
             for target in target_set.targets:
                 protocol_hashes[target.protocol_key.canonical] = target.protocol_sha256
-                if target.target.quantity.startswith("elastic_"):
+                if target.target.quantity.startswith("elastic_") or target.target.quantity == (
+                    "melting_temperature"
+                ):
                     relaxation_key = relaxation_key_for_phase(target.target.phase)
                     protocol_hashes[relaxation_key.canonical] = registry.definition_hash(
                         relaxation_key

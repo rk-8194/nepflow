@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 
 _KEY = JobKey("gpumd", "two_phase_melting", "v1")
+_AUTO_KEY = JobKey("gpumd", "two_phase_melting", "v2")
 _CHECKPOINT_SCHEMA = "nepflow.melting_driver_checkpoint.v1"
 _RESULT_SCHEMA = "nepflow.two_phase_melting_result.v1"
 _ALGORITHM_VERSION = "nepflow.two_phase_melting_algorithm.v1"
@@ -577,12 +578,31 @@ def _bootstrap_interval(
     block_fractions: np.ndarray,
     protocol: MeltingProtocol,
 ) -> tuple[float, float]:
-    rng = np.random.default_rng(protocol.random_seed)
-    values = np.empty(protocol.bootstrap_replicates, dtype=float)
-    for index in range(protocol.bootstrap_replicates):
+    return _bootstrap_slope_interval(
+        block_times,
+        block_fractions,
+        bootstrap_replicates=protocol.bootstrap_replicates,
+        confidence_level=protocol.confidence_level,
+        random_seed=protocol.random_seed,
+    )
+
+
+def _bootstrap_slope_interval(
+    block_times: np.ndarray,
+    block_fractions: np.ndarray,
+    *,
+    bootstrap_replicates: int,
+    confidence_level: float,
+    random_seed: int,
+) -> tuple[float, float]:
+    """Bootstrap a block-slope interval for calibrated phase fractions."""
+
+    rng = np.random.default_rng(random_seed)
+    values = np.empty(bootstrap_replicates, dtype=float)
+    for index in range(len(values)):
         sample = rng.integers(0, len(block_times), size=len(block_times))
         values[index] = _slope(block_times[sample], block_fractions[sample])
-    alpha = (1.0 - protocol.confidence_level) / 2.0
+    alpha = (1.0 - confidence_level) / 2.0
     return float(np.quantile(values, alpha)), float(np.quantile(values, 1.0 - alpha))
 
 
@@ -1015,8 +1035,16 @@ def _melting_backend_identity(command: tuple[str, ...]) -> str:
     ).decode("utf-8")
 
 
-def _load_materialized_job(path: Path, registry: JobRegistry | None = None) -> MaterializedJob:
+def _load_materialized_job(
+    path: Path,
+    registry: JobRegistry | None = None,
+    *,
+    expected_key: JobKey = _KEY,
+) -> MaterializedJob:
     """Reconstruct and verify a materialized job from its immutable manifest."""
+
+    if expected_key not in {_KEY, _AUTO_KEY}:
+        raise StateError("unsupported melting materialized-job key")
 
     root = Path(path)
     manifest_path = root / "scientific_job_manifest.json"
@@ -1028,7 +1056,9 @@ def _load_materialized_job(path: Path, registry: JobRegistry | None = None) -> M
     key = JobKey(key_payload["engine"], key_payload["protocol"], key_payload["version"])
     active_registry = registry or JobRegistry()
     definition = active_registry.resolve(key)
-    if key != _KEY or manifest.get("definition_sha256") != active_registry.definition_hash(key):
+    if key != expected_key or manifest.get("definition_sha256") != active_registry.definition_hash(
+        key
+    ):
         raise StateError("materialized melting job definition identity changed")
     if manifest.get("expected_outputs") != [
         {"name": item.name, "relative_path": item.relative_path, "required": item.required}

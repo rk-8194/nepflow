@@ -40,6 +40,16 @@ from .melting_preparation import (
     prepare_coexistence,
     probe_temperatures,
 )
+from .melting_auto import (
+    AUTO_MELTING_KEY,
+    AutomaticMeltingResult,
+    AutomaticMeltingSettings,
+    GrowthBracket,
+    build_automatic_melting_driver_command,
+    parse_automatic_melting_result,
+    prepare_automatic_melting_job,
+    run_automatic_melting,
+)
 
 __all__ = [
     "EquationOfStateCurve",
@@ -77,4 +87,12 @@ __all__ = [
     "preparation_run_in",
     "prepare_coexistence",
     "probe_temperatures",
+    "AUTO_MELTING_KEY",
+    "AutomaticMeltingResult",
+    "AutomaticMeltingSettings",
+    "GrowthBracket",
+    "build_automatic_melting_driver_command",
+    "parse_automatic_melting_result",
+    "prepare_automatic_melting_job",
+    "run_automatic_melting",
 ]

@@ -198,6 +198,9 @@ For example:
 W,bcc,C11,531
 W,bcc,C12,192
 W,bcc,C44,163
+W,bcc,Tm,3695
+Ti,hcp,C11,176
+Ti,hcp,C33,190
 ```
 
 A valid partial HCP target set can request only the elastic components it needs:
@@ -212,10 +215,13 @@ elasticity supports `C11`, `C12`, and `C44`; HCP elasticity supports the
 independent components `C11`, `C12`, `C13`, `C33`, and `C44` (not dependent
 `C66`). Targets use automatic 0 K, 0 GPa static protocols,
 initial soft scoring scales of 0.015 Å and 25 GPa, equal target and
-family weights, and only matching project seeds. A missing CSV keeps static
-validation only; partial target sets are valid, but alloy targets are not. HCP
-melting-temperature (`Tm`) targets remain unsupported until a later scientific
-protocol issue.
+family weights, and only matching project seeds. `Tm` uses a provisional
+100 K scoring scale and a bounded automatic two-phase search at 0 GPa. It does
+not accept a user-supplied structure or temperature bounds; the candidate
+potential and generated equilibrium input determine preparation and search.
+The result may be explicitly undetermined when preparation, phase-growth signs,
+or the bounded resolution cannot be verified. A missing CSV keeps static
+validation only; partial target sets are valid, but alloy targets are not.
 
 ## Notes
 

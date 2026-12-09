@@ -32,6 +32,11 @@ from nepflow.mlip.gpumd.melting import (
     parse_melting_result,
     prepare_melting_job,
 )
+from nepflow.mlip.gpumd.melting_auto import (
+    build_automatic_melting_driver_command,
+    parse_automatic_melting_result,
+    prepare_automatic_melting_job,
+)
 from nepflow.stages.validation.evaluators import (
     PreparedPropertyJob,
     PropertyEvaluator,
@@ -275,6 +280,74 @@ class GpumdMeltingEvaluator(_BaseGpumdEvaluator):
         return _hash_outputs(job, attempt_directory)
 
 
+class GpumdAutomaticMeltingEvaluator(_BaseGpumdEvaluator):
+    protocol_key = "gpumd:two_phase_melting:v2"
+    supported_quantities = frozenset({"melting_temperature"})
+
+    def prepare(self, model, target, *, completed_jobs):
+        relaxation = prepare_relaxation_job(
+            model,
+            target.structure_path,
+            target.structure_sha256,
+            backend=self.backend,
+            registry=self.registry,
+        )
+        prerequisite = PreparedPropertyJob(
+            (target.target.property_id,), relaxation, self._execution(relaxation), ()
+        )
+        status = completed_jobs.get(relaxation.job_run_id)
+        if status is None or status.status != "completed":
+            return PropertyPreparation(
+                prerequisite_jobs=(prerequisite,),
+                measurement_job=None,
+                blocked_reason="equilibrium relaxation is not verified complete",
+            )
+        equilibrium = parse_relaxation_result(relaxation, status.attempt_directory, model=model)
+        job = prepare_automatic_melting_job(
+            model,
+            target,
+            equilibrium,
+            status.attempt_directory / "relaxed.xyz",
+            backend=self.backend,
+            registry=self.registry,
+        )
+        execution = ScientificExecutionSpec(
+            job=job,
+            command=build_automatic_melting_driver_command(
+                job,
+                gpumd_command=tuple(self.backend.command),
+                python_executable=sys.executable,
+            ),
+            resources=self.resources,
+            site_prologue=self.site_prologue,
+            max_attempts=self.max_attempts,
+            checkpoint_filename="melting_checkpoint.json",
+        )
+        return PropertyPreparation(
+            prerequisite_jobs=(prerequisite,),
+            measurement_job=PreparedPropertyJob(
+                (target.target.property_id,), job, execution, (relaxation.job_run_id,)
+            ),
+        )
+
+    def parse(self, job, attempt_directory, *, model, targets):
+        _result, observation = parse_automatic_melting_result(
+            job, attempt_directory, model_run_id=model.model_run_id
+        )
+        if observation is None:
+            return None
+        return tuple(
+            replace(observation, property_id=target.target.property_id) for target in targets
+        )
+
+    def verify(self, job, attempt_directory, *, model, targets):
+        if is_relaxation_key(job.key):
+            parse_relaxation_result(job, attempt_directory, model=model)
+            return _hash_outputs(job, attempt_directory)
+        self.parse(job, attempt_directory, model=model, targets=targets)
+        return _hash_outputs(job, attempt_directory)
+
+
 def default_gpumd_property_evaluators(
     *,
     backend: Any,
@@ -295,6 +368,7 @@ def default_gpumd_property_evaluators(
         GpumdElasticEvaluator(**common),
         GpumdHcpLatticeEvaluator(**common),
         GpumdHcpElasticEvaluator(**common),
+        GpumdAutomaticMeltingEvaluator(**common),
         GpumdMeltingEvaluator(**common),
     )
 
@@ -304,6 +378,7 @@ __all__ = [
     "GpumdHcpElasticEvaluator",
     "GpumdHcpLatticeEvaluator",
     "GpumdLatticeEvaluator",
+    "GpumdAutomaticMeltingEvaluator",
     "GpumdMeltingEvaluator",
     "default_gpumd_property_evaluators",
 ]

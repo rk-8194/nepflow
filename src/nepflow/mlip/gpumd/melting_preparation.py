@@ -1402,9 +1402,11 @@ def _prepare_equilibrium(
     job: MaterializedJob,
     attempt_directory: Path,
     settings: MeltingPreparationSettings,
+    *,
+    automatic_metadata: Mapping[str, object] | None = None,
 ) -> _EquilibriumContext:
     verify_materialized_job(job)
-    if not is_relaxation_key(job.key) or not job.model_run_id:
+    if (automatic_metadata is None and not is_relaxation_key(job.key)) or not job.model_run_id:
         raise MlipError("melting preparation requires a model-bound equilibrium relaxation")
     working_model = _regular_file(
         job.working_directory / "model.xyz", "materialized equilibrium model"
@@ -1423,10 +1425,30 @@ def _prepare_equilibrium(
     if _required_hash(attempt_nep, "equilibrium attempt NEP") != job.input_sha256["nep_txt"]:
         raise MlipError("equilibrium attempt NEP hash differs from materialized identity")
     initial = _read_one_structure(working_model, "materialized equilibrium model")
-    phase, seed_hash, _frame_index, repeats = _validate_seed_metadata(initial)
-    expected_key = relaxation_key_for_phase(phase)
-    if expected_key != job.key:
-        raise MlipError("equilibrium protocol does not match its phase evidence")
+    if automatic_metadata is None:
+        phase, seed_hash, _frame_index, repeats = _validate_seed_metadata(initial)
+        expected_key = relaxation_key_for_phase(phase)
+        if expected_key != job.key:
+            raise MlipError("equilibrium protocol does not match its phase evidence")
+    else:
+        phase = automatic_metadata.get("phase")
+        seed_hash = automatic_metadata.get("seed_artifact_sha256")
+        seed_id = automatic_metadata.get("seed_structure_id")
+        raw_repeats = automatic_metadata.get("repeats")
+        if (
+            not isinstance(phase, str)
+            or phase not in {"bcc", "fcc", "hcp"}
+            or not isinstance(seed_hash, str)
+            or not isinstance(seed_id, str)
+            or not isinstance(raw_repeats, (list, tuple))
+            or len(raw_repeats) != 3
+            or any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+                for value in raw_repeats
+            )
+        ):
+            raise MlipError("automatic equilibrium provenance is incomplete")
+        repeats = tuple(int(value) for value in raw_repeats)
     symbols = initial.get_chemical_symbols()
     if len(set(symbols)) != 1:
         raise MlipError("melting preparation requires a unary equilibrium seed")
@@ -1471,7 +1493,11 @@ def _prepare_equilibrium(
         source_nep_sha256=job.input_sha256["nep_txt"],
         relaxed_sha256=_required_hash(relaxed_path, "completed relaxed equilibrium"),
         cutoff_A=float(cutoff),
-        seed_structure_id=str(initial.info["source_seed_structure_id"]),
+        seed_structure_id=(
+            str(initial.info["source_seed_structure_id"])
+            if automatic_metadata is None
+            else str(automatic_metadata["seed_structure_id"])
+        ),
         seed_artifact_sha256=seed_hash,
         bulk=bulk,
         seed_nearest_neighbor_A=nearest,
@@ -1488,6 +1514,7 @@ def prepare_coexistence(
     *,
     gpumd_command: tuple[str, ...],
     settings: MeltingPreparationSettings,
+    equilibrium_metadata: Mapping[str, object] | None = None,
 ) -> PreparedMeltingSlab | None:
     """Prepare verified pure-element references and a coexistence slab.
 
@@ -1507,7 +1534,12 @@ def prepare_coexistence(
         raise StateError("equilibrium attempt directory is not a regular directory")
     summary_path = attempt_directory / "preparation_summary.json"
     try:
-        context = _prepare_equilibrium(job, attempt_directory, settings)
+        context = _prepare_equilibrium(
+            job,
+            attempt_directory,
+            settings,
+            automatic_metadata=equilibrium_metadata,
+        )
     except _BoundedUndetermined as exc:
         _undetermined_summary(
             summary_path,

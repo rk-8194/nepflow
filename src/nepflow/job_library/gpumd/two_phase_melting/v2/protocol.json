@@ -1,0 +1,18 @@
+{
+  "schema_version": "nepflow.job_definition.v1",
+  "engine": "gpumd",
+  "protocol": "two_phase_melting",
+  "version": "v2",
+  "kind": "driver",
+  "templates": [],
+  "resources": ["driver.py", "settings.json", "preparation.json"],
+  "inputs": [
+    {"name": "model_xyz", "relative_path": "model.xyz", "required": true},
+    {"name": "nep_txt", "relative_path": "nep.txt", "required": true},
+    {"name": "equilibrium_json", "relative_path": "equilibrium.json", "required": true}
+  ],
+  "outputs": [
+    {"name": "melting_result_json", "relative_path": "melting_result.json", "required": true}
+  ],
+  "parameters": []
+}

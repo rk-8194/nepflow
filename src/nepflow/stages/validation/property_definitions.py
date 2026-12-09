@@ -32,6 +32,7 @@ _LATTICE = JobKey("gpumd", "equilibrium_lattice", "v1")
 _ELASTIC = JobKey("gpumd", "elastic_constants", "v1")
 _HCP_LATTICE = JobKey("gpumd", "equilibrium_lattice_hcp", "v1")
 _HCP_ELASTIC = JobKey("gpumd", "elastic_constants_hcp", "v1")
+_MELTING = JobKey("gpumd", "two_phase_melting", "v2")
 _DEFINITIONS = MappingProxyType(
     {
         "a": PropertyDefinition("lattice_a", "Angstrom", "lattice", _LATTICE, 0.015),
@@ -40,6 +41,7 @@ _DEFINITIONS = MappingProxyType(
         "C11": PropertyDefinition("elastic_c11", "GPa", "elasticity", _ELASTIC, 25.0),
         "C12": PropertyDefinition("elastic_c12", "GPa", "elasticity", _ELASTIC, 25.0),
         "C44": PropertyDefinition("elastic_c44", "GPa", "elasticity", _ELASTIC, 25.0),
+        "Tm": PropertyDefinition("melting_temperature", "K", "melting", _MELTING, 100.0),
     }
 )
 _HCP_DEFINITIONS = MappingProxyType(
@@ -52,6 +54,7 @@ _HCP_DEFINITIONS = MappingProxyType(
         "C13": PropertyDefinition("elastic_c13", "GPa", "elasticity", _HCP_ELASTIC, 25.0),
         "C33": PropertyDefinition("elastic_c33", "GPa", "elasticity", _HCP_ELASTIC, 25.0),
         "C44": PropertyDefinition("elastic_c44", "GPa", "elasticity", _HCP_ELASTIC, 25.0),
+        "Tm": PropertyDefinition("melting_temperature", "K", "melting", _MELTING, 100.0),
     }
 )
 _CUBIC = frozenset({"bcc", "fcc"})
@@ -72,6 +75,8 @@ def resolve_property_definition(row: TargetRow) -> PropertyDefinition:
     definition = definitions.get(row.property_name)
     if definition is None:
         raise ConfigurationError(f"property {row.property_name!r} is not supported for {row.phase}")
+    if row.property_name == "Tm" and row.value <= 0.0:
+        raise ConfigurationError("melting-temperature references must be positive")
     return definition
 
 
