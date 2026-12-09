@@ -1088,10 +1088,18 @@ def _write_trial_model(source: Atoms, path: Path, temperature_K: float, seed: in
     atoms = source.copy()
     rng = np.random.default_rng(seed)
     masses = np.asarray(atoms.get_masses(), dtype=float)
-    if not np.isfinite(masses).all() or np.any(masses <= 0.0):
+    degrees_of_freedom = 3 * len(atoms) - 3
+    if degrees_of_freedom <= 0 or not np.isfinite(masses).all() or np.any(masses <= 0.0):
         raise MlipError("two-phase structure contains invalid atomic masses")
     velocities = rng.normal(size=(len(atoms), 3)) * np.sqrt(kB * temperature_K / masses)[:, None]
     velocities -= np.average(velocities, axis=0, weights=masses)
+    kinetic_energy = 0.5 * float(np.sum(masses[:, None] * velocities * velocities))
+    target_kinetic_energy = 0.5 * degrees_of_freedom * kB * temperature_K
+    if not math.isfinite(kinetic_energy) or kinetic_energy <= 0.0:
+        raise MlipError("deterministic trial velocities have zero kinetic energy")
+    velocities *= math.sqrt(target_kinetic_energy / kinetic_energy)
+    # ASE's internal velocity unit is converted to Angstrom/fs for GPUMD's
+    # native ``vel`` extended-XYZ property after the exact rescaling.
     velocities *= fs
     if not np.isfinite(velocities).all():
         raise MlipError("deterministic trial velocities are nonfinite")

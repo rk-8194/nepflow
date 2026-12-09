@@ -28,6 +28,18 @@ from .melting import (
     prepare_melting_job,
     run_two_phase_melting,
 )
+from .melting_preparation import (
+    MeltingPreparationSettings,
+    PhaseEvidence,
+    PreparedMeltingSlab,
+    PreparationSegment,
+    execute_preparation_segment,
+    join_slabs,
+    load_melting_preparation_settings,
+    preparation_run_in,
+    prepare_coexistence,
+    probe_temperatures,
+)
 
 __all__ = [
     "EquationOfStateCurve",
@@ -38,7 +50,11 @@ __all__ = [
     "LatticeMeasurement",
     "MeltingDriverResult",
     "MeltingProtocol",
+    "MeltingPreparationSettings",
     "PhaseGrowthResult",
+    "PhaseEvidence",
+    "PreparedMeltingSlab",
+    "PreparationSegment",
     "build_melting_driver_command",
     "classify_phase_growth",
     "parse_eos_result",
@@ -55,4 +71,10 @@ __all__ = [
     "prepare_melting_job",
     "load_melting_protocol",
     "run_two_phase_melting",
+    "execute_preparation_segment",
+    "join_slabs",
+    "load_melting_preparation_settings",
+    "preparation_run_in",
+    "prepare_coexistence",
+    "probe_temperatures",
 ]
